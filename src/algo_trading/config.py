@@ -3,8 +3,9 @@ import math
 import os
 import tomllib
 from dataclasses import dataclass, fields
-from datetime import date
+from datetime import date, time
 from pathlib import Path
+from typing import NamedTuple
 
 
 @dataclass(frozen=True)
@@ -34,13 +35,59 @@ class StrategyConfig:
             raise ValueError("max_position_pct must be above 0 and at most 1")
 
 
+def _clock(value: str, name: str) -> time:
+    try:
+        return time.fromisoformat(value)
+    except ValueError:
+        raise ValueError(f"{name} must be a time like 09:45, not {value!r}") from None
+
+
+@dataclass(frozen=True)
+class VwapConfig:
+    """Intraday VWAP mean reversion. Times are New York time, by minute-bar start."""
+    start_time: str = "10:00"       # first bar that can trigger an entry
+    last_entry: str = "15:30"       # last bar that can trigger an entry
+    flatten_time: str = "15:55"     # close any trade at this minute
+    band_sigma: float = 2.0         # enter beyond VWAP +/- this many sigmas
+    stop_sigma: float = 3.0         # stop-loss at VWAP +/- this many sigmas
+    confirm: bool = True            # require a reversal bar to enter
+    allow_short: bool = True        # also fade moves above the upper band
+    max_trades_per_day: int = 4
+    risk_pct: float = 0.005         # share of the account to lose if stopped out
+    max_position_pct: float = 0.95  # most of the account in one trade
+    feed: str = "iex"               # live data: "iex" (free) or "sip" (paid plan)
+
+    def __post_init__(self):
+        start, last, flat = (_clock(getattr(self, n), n)
+                             for n in ("start_time", "last_entry", "flatten_time"))
+        if not time(9, 30) <= start <= last < flat <= time(16, 0):
+            raise ValueError("need 09:30 <= start_time <= last_entry < flatten_time <= 16:00")
+        if not 0 < self.band_sigma < self.stop_sigma:
+            raise ValueError("need 0 < band_sigma < stop_sigma")
+        if self.max_trades_per_day < 1:
+            raise ValueError("max_trades_per_day must be at least 1")
+        if not 0 < self.risk_pct < 1:
+            raise ValueError("risk_pct must be between 0 and 1")
+        if not 0 < self.max_position_pct <= 1:
+            raise ValueError("max_position_pct must be above 0 and at most 1")
+        if self.feed not in ("iex", "sip"):
+            raise ValueError('feed must be "iex" or "sip"')
+
+    @property
+    def times(self):
+        """(start_time, last_entry, flatten_time) as datetime.time values."""
+        return tuple(time.fromisoformat(t) for t in (self.start_time, self.last_entry,
+                                                     self.flatten_time))
+
+
 @dataclass(frozen=True)
 class BacktestConfig:
     start: str = "2017-01-01"
     end: str = ""              # "" = newest price available
     cash: float = 100_000.0
     slippage_bps: float = 2.0  # cost per fill: 2 = 0.02%
-    csv: str = ""              # "" = download from Alpaca
+    csv: str = ""              # daily prices for rsi; "" = download from Alpaca
+    minute_csv: str = ""       # minute prices for vwap; "" = download from Alpaca
     out: str = ""              # "" = don't save files
 
     def __post_init__(self):
@@ -74,26 +121,41 @@ def _section(cls, name, table):
             value = float(value)
         if key in ("start", "end") and type(value) is date:  # TOML date without quotes
             value = value.isoformat()
+        if want is str and type(value) is time:  # TOML time without quotes
+            value = value.strftime("%H:%M")
         if type(value) is not want:
             raise ValueError(f"[{name}] {key} must be {want.__name__}, not {value!r}")
         values[key] = value
     return cls(**values)
 
 
-def load_config(path="config.toml"):
+class Settings(NamedTuple):
+    strategy: StrategyConfig  # symbol and the rsi rules
+    backtest: BacktestConfig
+    vwap: VwapConfig
+
+
+def load_settings(path="config.toml") -> Settings:
     """Read the settings file. Settings left out keep their defaults."""
     path = Path(path)
     if not path.is_file():
         raise ValueError(f"Settings file not found: {path} (use --config to choose one)")
     try:
         raw = tomllib.loads(path.read_text(encoding="utf-8"))
-        unknown = sorted(set(raw) - {"strategy", "backtest"})
+        unknown = sorted(set(raw) - {"strategy", "backtest", "vwap"})
         if unknown:
             raise ValueError(f"Unknown section or setting: {', '.join(unknown)}")
-        return (_section(StrategyConfig, "strategy", raw.get("strategy", {})),
-                _section(BacktestConfig, "backtest", raw.get("backtest", {})))
+        return Settings(_section(StrategyConfig, "strategy", raw.get("strategy", {})),
+                        _section(BacktestConfig, "backtest", raw.get("backtest", {})),
+                        _section(VwapConfig, "vwap", raw.get("vwap", {})))
     except ValueError as e:
         raise ValueError(f"{path}: {e}") from None
+
+
+def load_config(path="config.toml"):
+    """The [strategy] and [backtest] sections, for code that predates [vwap]."""
+    s = load_settings(path)
+    return s.strategy, s.backtest
 
 
 @dataclass(frozen=True)

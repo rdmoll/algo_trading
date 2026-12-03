@@ -2,6 +2,7 @@
 # Alpaca keys and the paper/live switch do NOT go here. They go in .env.
 
 [strategy]
+# Settings for the rsi strategy. The symbol is used by both strategies.
 # Stock or ETF to trade. Sell any shares of the old symbol before changing this:
 # the bot only manages the symbol named here.
 symbol = "SPY"
@@ -27,8 +28,31 @@ end = ""                  # last date; "" = newest price available
 cash = 100000.0           # starting money
 slippage_bps = 2.0        # cost per buy or sell; 2 = 0.02%
 
-# Price file. "" = download prices from Alpaca (needs keys).
-# The file's prices must be for the symbol above.
-csv = "data/spy.csv"
+# Price files. "" = download prices from Alpaca (needs keys).
+# The files' prices must be for the symbol above.
+csv = "data/spy.csv"      # daily prices, for the rsi strategy
+minute_csv = ""           # minute prices, for the vwap strategy
 
 out = ""                  # folder for trades.csv and equity.csv; "" = don't save
+
+[vwap]
+# Settings for the vwap strategy (--strategy vwap). Intraday: every trade is closed
+# the same day. Times are New York time and refer to the start of a 1-minute bar.
+start_time = "10:00"      # no entries before this; VWAP is unsettled early on
+last_entry = "15:30"      # no entries after this
+flatten_time = "15:55"    # close any open trade at this minute
+
+# Enter when price closes beyond VWAP +/- band_sigma standard deviations.
+band_sigma = 2.0
+# Stop-loss at VWAP +/- stop_sigma, set when the signal fires. Must exceed band_sigma.
+stop_sigma = 3.0
+confirm = true            # only enter on a bar that closes back toward VWAP
+allow_short = true        # also short stretches above the upper band
+
+max_trades_per_day = 4
+risk_pct = 0.005          # aim to lose about 0.5% of the account if the stop is hit
+max_position_pct = 0.95   # most of the account to put in one trade
+
+# Live minute data. "iex" is free but covers only trades on the IEX exchange, so its
+# VWAP differs from the full-market VWAP the backtest uses. "sip" needs a paid plan.
+feed = "iex"

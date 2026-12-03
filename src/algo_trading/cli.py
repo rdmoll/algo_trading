@@ -1,16 +1,21 @@
-"""Command line: `algo-trading backtest` and `algo-trading trade`."""
+"""Command line: `algo-trading backtest` and `algo-trading trade`, for either strategy."""
 import argparse
 import logging
 import sys
 from dataclasses import fields, replace
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from dotenv import find_dotenv, load_dotenv
 
 from .backtest import format_report, run_backtest
-from .config import AlpacaConfig, BacktestConfig, load_config
-from .data import load_alpaca, load_csv
+from .config import AlpacaConfig, BacktestConfig, load_settings
+from .data import load_alpaca, load_alpaca_minutes, load_csv, load_minute_csv
+
+STRATEGIES = {
+    "rsi": "daily: buy a short dip in an uptrend (2-day RSI), hold for days",
+    "vwap": "intraday: fade stretches away from VWAP on minute bars, flat by the close",
+}
 
 
 def main(argv=None):
@@ -20,41 +25,61 @@ def main(argv=None):
     sub = parser.add_subparsers(dest="command", required=True)
     shared = argparse.ArgumentParser(add_help=False)
     shared.add_argument("--config", default="config.toml", help="settings file")
+    shared.add_argument("--strategy", choices=STRATEGIES, default="rsi",
+                        help="; ".join(f"{k} = {v}" for k, v in STRATEGIES.items())
+                        + " (default: rsi)")
     # Backtest options left off the command line use the settings file.
-    bt = sub.add_parser("backtest", parents=[shared], help="test the strategy on past prices")
-    bt.add_argument("--csv", help="price file (date,open,high,low,close,volume)")
+    bt = sub.add_parser("backtest", parents=[shared], help="test a strategy on past prices")
+    bt.add_argument("--csv", help="price file: daily for rsi, minute bars for vwap")
     bt.add_argument("--start", help="first possible trade date")
     bt.add_argument("--end", help="last date")
     bt.add_argument("--cash", type=float, help="starting money")
     bt.add_argument("--slippage-bps", type=float, help="2 means 0.02%% per fill")
     bt.add_argument("--out", help="folder for trades.csv and equity.csv")
-    tr = sub.add_parser("trade", parents=[shared], help="check once and trade if the rules say so")
+    tr = sub.add_parser("trade", parents=[shared],
+                        help="rsi: check once and quit; vwap: trade until the close")
     tr.add_argument("--dry-run", action="store_true", help="log the plan but send no orders")
     args = parser.parse_args(argv)
     try:
-        cfg, bt_cfg = load_config(args.config)
+        settings = load_settings(args.config)
         if args.command == "backtest":
-            given = {f.name: getattr(args, f.name) for f in fields(BacktestConfig)
-                     if getattr(args, f.name) is not None}
-            _backtest(replace(bt_cfg, **given), cfg)
+            given = {f.name: getattr(args, f.name, None) for f in fields(BacktestConfig)}
+            if args.strategy == "vwap":
+                given["minute_csv"], given["csv"] = given["csv"], None
+            bt_cfg = replace(settings.backtest, **{k: v for k, v in given.items() if v is not None})
+            if args.strategy == "vwap":
+                _backtest_vwap(bt_cfg, settings)
+            else:
+                _backtest(bt_cfg, settings.strategy)
         else:
-            from .trader import Trader, make_clients
+            from .trader import make_clients
             alpaca = AlpacaConfig.from_env()
-            logging.info("Account type: %s", "PAPER" if alpaca.paper else "LIVE (real money)")
-            Trader(*make_clients(alpaca), cfg, dry_run=args.dry_run).run()
+            logging.info("Account type: %s, strategy: %s",
+                         "PAPER" if alpaca.paper else "LIVE (real money)", args.strategy)
+            if args.strategy == "vwap":
+                from .vwap_trader import VwapTrader
+                VwapTrader(*make_clients(alpaca), settings.vwap, settings.strategy.symbol,
+                           dry_run=args.dry_run).run()
+            else:
+                from .trader import Trader
+                Trader(*make_clients(alpaca), settings.strategy, dry_run=args.dry_run).run()
     except Exception:
         logging.exception("Run failed")
         return 1
     return 0
 
 
-def _backtest(bt, cfg):
+def _dates(bt):
     start = datetime.fromisoformat(bt.start)
     end = datetime.fromisoformat(bt.end) if bt.end else None
+    return start, end
+
+
+def _backtest(bt, cfg):
+    start, end = _dates(bt)
     if bt.csv:
         bars = load_csv(bt.csv)
     else:
-        from datetime import timezone
         from .trader import make_clients
         _, data = make_clients(AlpacaConfig.from_env())
         warmup = timedelta(days=cfg.trend_days * 2)
@@ -63,7 +88,33 @@ def _backtest(bt, cfg):
     if end:
         bars = bars[bars.index <= end]
     result = run_backtest(bars, cfg, bt.cash, bt.slippage_bps, start)
-    print(f"{cfg.symbol}, prices from {bt.csv or 'Alpaca'}")
+    _report(result, f"{cfg.symbol} rsi strategy, prices from {bt.csv or 'Alpaca'}", bt)
+
+
+def _backtest_vwap(bt, settings):
+    from .vwap_backtest import run_vwap_backtest
+    symbol = settings.strategy.symbol
+    start, end = _dates(bt)
+    stop = end + timedelta(days=1) if end else None
+    if bt.minute_csv:
+        bars = load_minute_csv(bt.minute_csv)
+    else:
+        from .trader import make_clients
+        _, data = make_clients(AlpacaConfig.from_env())
+        # Free Alpaca plans block the newest 15 minutes of full-market data.
+        latest = datetime.now(timezone.utc) - timedelta(minutes=16)
+        to = min(stop.replace(tzinfo=timezone.utc), latest) if stop else latest
+        logging.info("Downloading %s minute bars from Alpaca; years of data take a few minutes",
+                     symbol)
+        bars = load_alpaca_minutes(data, symbol, start.replace(tzinfo=timezone.utc), to, "sip")
+    if stop:
+        bars = bars[bars.index < stop]
+    result = run_vwap_backtest(bars, settings.vwap, bt.cash, bt.slippage_bps, start)
+    _report(result, f"{symbol} vwap strategy, minute prices from {bt.minute_csv or 'Alpaca'}", bt)
+
+
+def _report(result, title, bt):
+    print(title)
     print(format_report(result))
     if bt.out:
         out = Path(bt.out)

@@ -114,5 +114,9 @@ def format_report(r: BacktestResult) -> str:
               f"Winning trades  {r.stats['win_rate']:.1%}",
               f"Profit factor   {r.stats['profit_factor']:.2f}  (money won / money lost)",
               f"Stopped out     {r.stats['stopped_out']}",
-              f"Time in market  {r.stats['time_in_market']:.1%} of days"]
+              f"Time in market  {r.stats['time_in_market']:.1%} of "
+              f"{r.stats.get('time_unit', 'days')}"]
+    if "avg_trade" in r.stats:
+        lines.append(f"Average trade   ${r.stats['avg_trade']:,.2f}  "
+                     f"(${r.stats['avg_per_share']:.3f} per share)")
     return "\n".join(lines)
