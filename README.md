@@ -29,6 +29,16 @@ cp .env.example .env      # then add your Alpaca paper keys
 .venv/bin/pytest
 ```
 
+## Settings
+
+Edit `config.toml`. It holds the symbol, strategy rules and backtest settings.
+Anything you leave out uses its default. A misspelled setting gives an error.
+
+Keys and the paper/live switch stay in `.env`. Never put keys in `config.toml`.
+
+Backtest command options, such as `--start`, override the file for one run.
+Use `--config other.toml` to load a different file. Run commands from this folder.
+
 ## Backtest
 
 ```sh
@@ -39,7 +49,6 @@ Useful options: `--start`, `--end`, `--slippage-bps`, and `--csv prices.csv`.
 A CSV needs these columns: `date,open,high,low,close,volume`. Alpaca keys are not needed.
 
 Prices are adjusted for dividends. Taxes and interest on cash are left out.
-Change a rule through the settings in `.env`.
 
 ## Trade
 
@@ -63,6 +72,8 @@ docker build -t algo-trading .
 docker run --rm --env-file .env algo-trading trade --dry-run
 ```
 
+The image includes `config.toml`. Rebuild it after changing settings.
+
 ## AWS (not built yet)
 
 The plan:
@@ -83,5 +94,5 @@ No server or database is needed. Alpaca holds the stop-loss order between runs.
 | `backtest.py` | Replays the rules on old prices |
 | `trader.py` | Sends and checks Alpaca orders |
 | `data.py` | Loads prices |
-| `config.py` | Reads settings |
+| `config.py` | Reads `config.toml` and the Alpaca keys |
 | `cli.py` | Runs the commands |

@@ -1,6 +1,10 @@
-"""Settings, read from environment variables."""
+"""Settings from config.toml. Alpaca keys come from environment variables."""
+import math
 import os
+import tomllib
 from dataclasses import dataclass, fields
+from datetime import date
+from pathlib import Path
 
 
 @dataclass(frozen=True)
@@ -15,25 +19,81 @@ class StrategyConfig:
     max_position_pct: float = 0.95 # most of the account to put in one trade
 
     def __post_init__(self):
+        if not self.symbol.strip():
+            raise ValueError("symbol must not be empty")
+        object.__setattr__(self, "symbol", self.symbol.strip().upper())
         if min(self.trend_days, self.rsi_days, self.exit_days) < 1:
-            raise ValueError("TREND_DAYS, RSI_DAYS and EXIT_DAYS must be at least 1")
+            raise ValueError("trend_days, rsi_days and exit_days must be at least 1")
         if not 0 < self.rsi_entry < 100:
-            raise ValueError("RSI_ENTRY must be between 0 and 100")
+            raise ValueError("rsi_entry must be between 0 and 100")
         if not 0 < self.stop_pct < 1:
-            raise ValueError("STOP_PCT must be between 0 and 1")
+            raise ValueError("stop_pct must be between 0 and 1")
         if not 0 < self.risk_pct < 1:
-            raise ValueError("RISK_PCT must be between 0 and 1")
+            raise ValueError("risk_pct must be between 0 and 1")
         if not 0 < self.max_position_pct <= 1:
-            raise ValueError("MAX_POSITION_PCT must be above 0 and at most 1")
+            raise ValueError("max_position_pct must be above 0 and at most 1")
 
-    @classmethod
-    def from_env(cls):
-        values = {}
-        for f in fields(cls):
-            raw = os.getenv(f.name.upper())
-            if raw:
-                values[f.name] = type(f.default)(raw)
-        return cls(**values)
+
+@dataclass(frozen=True)
+class BacktestConfig:
+    start: str = "2017-01-01"
+    end: str = ""              # "" = newest price available
+    cash: float = 100_000.0
+    slippage_bps: float = 2.0  # cost per fill: 2 = 0.02%
+    csv: str = ""              # "" = download from Alpaca
+    out: str = ""              # "" = don't save files
+
+    def __post_init__(self):
+        for name in ("start", "end"):
+            value = getattr(self, name)
+            if value or name == "start":
+                try:
+                    date.fromisoformat(value)
+                except ValueError:
+                    raise ValueError(f"{name} must be a date like 2017-01-31, not {value!r}") from None
+        if self.end and date.fromisoformat(self.end) <= date.fromisoformat(self.start):
+            raise ValueError("end must be after start")
+        if not (math.isfinite(self.cash) and self.cash > 0):
+            raise ValueError("cash must be above 0")
+        if not 0 <= self.slippage_bps < 10_000:
+            raise ValueError("slippage_bps must be at least 0 and below 10000")
+
+
+def _section(cls, name, table):
+    """Build one settings class, rejecting typos and wrong types."""
+    if not isinstance(table, dict):
+        raise ValueError(f"[{name}] must be a section")
+    defaults = {f.name: f.default for f in fields(cls)}
+    unknown = sorted(set(table) - set(defaults))
+    if unknown:
+        raise ValueError(f"Unknown setting in [{name}]: {', '.join(unknown)}")
+    values = {}
+    for key, value in table.items():
+        want = type(defaults[key])
+        if want is float and type(value) is int:
+            value = float(value)
+        if key in ("start", "end") and type(value) is date:  # TOML date without quotes
+            value = value.isoformat()
+        if type(value) is not want:
+            raise ValueError(f"[{name}] {key} must be {want.__name__}, not {value!r}")
+        values[key] = value
+    return cls(**values)
+
+
+def load_config(path="config.toml"):
+    """Read the settings file. Settings left out keep their defaults."""
+    path = Path(path)
+    if not path.is_file():
+        raise ValueError(f"Settings file not found: {path} (use --config to choose one)")
+    try:
+        raw = tomllib.loads(path.read_text(encoding="utf-8"))
+        unknown = sorted(set(raw) - {"strategy", "backtest"})
+        if unknown:
+            raise ValueError(f"Unknown section or setting: {', '.join(unknown)}")
+        return (_section(StrategyConfig, "strategy", raw.get("strategy", {})),
+                _section(BacktestConfig, "backtest", raw.get("backtest", {})))
+    except ValueError as e:
+        raise ValueError(f"{path}: {e}") from None
 
 
 @dataclass(frozen=True)

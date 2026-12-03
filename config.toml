@@ -1,0 +1,34 @@
+# Settings for the bot and the backtest.
+# Alpaca keys and the paper/live switch do NOT go here. They go in .env.
+
+[strategy]
+# Stock or ETF to trade. Sell any shares of the old symbol before changing this:
+# the bot only manages the symbol named here.
+symbol = "SPY"
+
+# Buy when price closes above its trend_days average and RSI is below rsi_entry.
+trend_days = 200
+rsi_days = 2
+rsi_entry = 10.0          # 0-100; higher means more trades
+
+# Sell when price closes above its exit_days average.
+exit_days = 5
+
+# Stop-loss distance. 0.03 = 3% below the close that triggered the buy.
+stop_pct = 0.03
+
+# Trade size. 0.01 = aim to lose about 1% of the account if the stop is hit.
+risk_pct = 0.01
+max_position_pct = 0.95   # most of the account to put in one trade
+
+[backtest]
+start = "2017-01-01"      # first possible trade date
+end = ""                  # last date; "" = newest price available
+cash = 100000.0           # starting money
+slippage_bps = 2.0        # cost per buy or sell; 2 = 0.02%
+
+# Price file. "" = download prices from Alpaca (needs keys).
+# The file's prices must be for the symbol above.
+csv = ""                  # example: "data/spy.csv"
+
+out = ""                  # folder for trades.csv and equity.csv; "" = don't save
