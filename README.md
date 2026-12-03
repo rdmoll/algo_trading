@@ -50,6 +50,16 @@ A CSV needs these columns: `date,open,high,low,close,volume`. Alpaca keys are no
 
 Prices are adjusted for dividends. Taxes and interest on cash are left out.
 
+### Get prices without Alpaca keys
+
+```sh
+.venv/bin/python scripts/download_data.py
+```
+
+This downloads Yahoo Finance prices for the symbol in `config.toml` and saves
+them as `data/<symbol>.csv`. Set `csv` in `config.toml` to that file to use it.
+Run it again for newer prices. Yahoo does not officially support this download.
+
 ## Trade
 
 ```sh

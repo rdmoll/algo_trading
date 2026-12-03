@@ -29,6 +29,6 @@ slippage_bps = 2.0        # cost per buy or sell; 2 = 0.02%
 
 # Price file. "" = download prices from Alpaca (needs keys).
 # The file's prices must be for the symbol above.
-csv = ""                  # example: "data/spy.csv"
+csv = "data/spy.csv"
 
 out = ""                  # folder for trades.csv and equity.csv; "" = don't save
