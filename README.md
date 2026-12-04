@@ -62,7 +62,8 @@ All of these are settings in the `[vwap]` section of `config.toml`.
 This strategy loses on trend days, when price moves one way all day and stays
 beyond the band. Check how often that happens in the backtest's trades before
 trusting it. Its trades aim for small moves, so costs matter: SPY's spread is usually
-one cent, which is about `--slippage-bps 0.2`; the default of 2 is cautious.
+one cent, which is about `--slippage-bps 0.2`; `config.toml` uses 0.5, which leaves a little
+room for fees and slippage. Also test 1 and 2, which are more cautious.
 
 ## Set up
 
