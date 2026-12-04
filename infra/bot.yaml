@@ -1,0 +1,229 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Runs the trading bot on weekday mornings and emails you if it fails.
+
+Parameters:
+  ImageUri: {Type: String}
+  AlertEmail: {Type: String}
+  Strategy: {Type: String, Default: rsi, AllowedValues: [rsi, vwap]}
+  Mode: {Type: String, Default: dry-run, AllowedValues: [dry-run, paper, live]}
+  Schedule: {Type: String, Default: DISABLED, AllowedValues: [ENABLED, DISABLED]}
+
+Conditions:
+  DryRun: !Equals [!Ref Mode, dry-run]
+  Live: !Equals [!Ref Mode, live]
+  Vwap: !Equals [!Ref Strategy, vwap]
+
+Resources:
+  # ---- Network: the bot can reach the internet, but nothing can connect to it ----
+  Vpc:
+    Type: AWS::EC2::VPC
+    Properties: {CidrBlock: 10.40.0.0/24, EnableDnsSupport: true, EnableDnsHostnames: true}
+  Gateway: {Type: AWS::EC2::InternetGateway}
+  GatewayAttachment:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties: {VpcId: !Ref Vpc, InternetGatewayId: !Ref Gateway}
+  Routes:
+    Type: AWS::EC2::RouteTable
+    Properties: {VpcId: !Ref Vpc}
+  InternetRoute:
+    Type: AWS::EC2::Route
+    DependsOn: GatewayAttachment
+    Properties: {RouteTableId: !Ref Routes, DestinationCidrBlock: 0.0.0.0/0, GatewayId: !Ref Gateway}
+  SubnetA:
+    Type: AWS::EC2::Subnet
+    Properties: {VpcId: !Ref Vpc, CidrBlock: 10.40.0.0/26, AvailabilityZone: !Select [0, !GetAZs ""]}
+  SubnetB:
+    Type: AWS::EC2::Subnet
+    Properties: {VpcId: !Ref Vpc, CidrBlock: 10.40.0.64/26, AvailabilityZone: !Select [1, !GetAZs ""]}
+  RoutesA:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: {SubnetId: !Ref SubnetA, RouteTableId: !Ref Routes}
+  RoutesB:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: {SubnetId: !Ref SubnetB, RouteTableId: !Ref Routes}
+  Firewall:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Outgoing HTTPS only
+      VpcId: !Ref Vpc
+      SecurityGroupEgress: [{IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0}]
+
+  # ---- Alpaca keys: starts blank; fill with "deploy.sh keys" ----
+  # Do not edit SecretString here. Doing so would erase the saved keys.
+  AlpacaKeys:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Description: Alpaca keys for the trading bot
+      SecretString: '{"ALPACA_API_KEY":"","ALPACA_SECRET_KEY":""}'
+
+  # ---- The bot ----
+  Logs:
+    Type: AWS::Logs::LogGroup
+    Properties: {RetentionInDays: 90}
+  Cluster: {Type: AWS::ECS::Cluster}
+  StartRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement: [{Effect: Allow, Principal: {Service: ecs-tasks.amazonaws.com}, Action: sts:AssumeRole}]
+      ManagedPolicyArns:
+        - !Sub arn:${AWS::Partition}:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy
+      Policies:
+        - PolicyName: read-keys
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement: [{Effect: Allow, Action: "secretsmanager:GetSecretValue", Resource: !Ref AlpacaKeys}]
+  Task:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      RequiresCompatibilities: [FARGATE]
+      NetworkMode: awsvpc
+      Cpu: "256"
+      Memory: "512"
+      RuntimePlatform: {CpuArchitecture: ARM64, OperatingSystemFamily: LINUX}
+      ExecutionRoleArn: !GetAtt StartRole.Arn
+      ContainerDefinitions:
+        - Name: bot
+          Image: !Ref ImageUri
+          Essential: true
+          ReadonlyRootFilesystem: true
+          Command:
+            - trade
+            - --strategy
+            - !Ref Strategy
+            - !If [DryRun, --dry-run, !Ref "AWS::NoValue"]
+          # vwap must be running to close trades, so restart it after a crash.
+          # AWS only restarts it if it had been running for 60 seconds.
+          RestartPolicy: !If
+            - Vwap
+            - {Enabled: true, IgnoredExitCodes: [0], RestartAttemptPeriod: 60}
+            - !Ref AWS::NoValue
+          Environment:
+            - {Name: ALPACA_PAPER, Value: !If [Live, "false", "true"]}
+            - {Name: CONFIRM_LIVE_TRADING, Value: !If [Live, "yes", "no"]}
+          Secrets:
+            - {Name: ALPACA_API_KEY, ValueFrom: !Sub "${AlpacaKeys}:ALPACA_API_KEY::"}
+            - {Name: ALPACA_SECRET_KEY, ValueFrom: !Sub "${AlpacaKeys}:ALPACA_SECRET_KEY::"}
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref Logs
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: bot
+
+  # ---- Schedule: 9:00 AM New York time on weekdays ----
+  ScheduleGroup: {Type: AWS::Scheduler::ScheduleGroup}
+  ScheduleRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: {Service: scheduler.amazonaws.com}
+            Action: sts:AssumeRole
+            Condition: {StringEquals: {"aws:SourceAccount": !Ref "AWS::AccountId"}}
+      Policies:
+        - PolicyName: start-bot
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - {Effect: Allow, Action: "ecs:RunTask", Resource: !Ref Task}
+              - {Effect: Allow, Action: "iam:PassRole", Resource: !GetAtt StartRole.Arn}
+  Morning:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      GroupName: !Ref ScheduleGroup
+      State: !Ref Schedule
+      ScheduleExpression: cron(0 9 ? * MON-FRI *)
+      ScheduleExpressionTimezone: America/New_York
+      FlexibleTimeWindow: {Mode: "OFF"}
+      Target:
+        Arn: !GetAtt Cluster.Arn
+        RoleArn: !GetAtt ScheduleRole.Arn
+        RetryPolicy: {MaximumRetryAttempts: 3, MaximumEventAgeInSeconds: 900}
+        EcsParameters:
+          TaskDefinitionArn: !Ref Task
+          LaunchType: FARGATE
+          NetworkConfiguration:
+            AwsvpcConfiguration:
+              AssignPublicIp: ENABLED
+              Subnets: [!Ref SubnetA, !Ref SubnetB]
+              SecurityGroups: [!Ref Firewall]
+
+  # ---- Email alerts ----
+  Alerts:
+    Type: AWS::SNS::Topic
+    Properties:
+      Subscription: [{Protocol: email, Endpoint: !Ref AlertEmail}]
+  AlertsPolicy:
+    Type: AWS::SNS::TopicPolicy
+    Properties:
+      Topics: [!Ref Alerts]
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: {Service: [events.amazonaws.com, cloudwatch.amazonaws.com]}
+            Action: sns:Publish
+            Resource: !Ref Alerts
+            Condition: {StringEquals: {"aws:SourceAccount": !Ref "AWS::AccountId"}}
+  # The bot ended with an error, or never started.
+  TaskFailed:
+    Type: AWS::Events::Rule
+    Properties:
+      EventPattern:
+        source: [aws.ecs]
+        detail-type: [ECS Task State Change]
+        detail:
+          clusterArn: [!GetAtt Cluster.Arn]
+          lastStatus: [STOPPED]
+          $or:
+            - {containers: {exitCode: [{anything-but: 0}]}}
+            - {stopCode: [TaskFailedToStart]}
+      Targets: [{Id: email, Arn: !Ref Alerts}]
+  # The bot logged a failure. This also catches a crash that AWS restarted.
+  FailureCount:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref Logs
+      FilterPattern: '"Run failed"'
+      MetricTransformations:
+        - {MetricNamespace: !Ref "AWS::StackName", MetricName: RunFailed, MetricValue: "1"}
+  FailureAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: The trading bot logged "Run failed". Check its logs and your Alpaca account.
+      Namespace: !Ref AWS::StackName
+      MetricName: RunFailed
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Alerts]
+  # The schedule could not start the bot.
+  ScheduleAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: AWS could not start the trading bot on schedule.
+      Namespace: AWS/Scheduler
+      MetricName: TargetErrorCount
+      Dimensions: [{Name: ScheduleGroup, Value: !Ref ScheduleGroup}]
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Alerts]
+
+Outputs:
+  KeysId: {Value: !Ref AlpacaKeys}
+  LogGroup: {Value: !Ref Logs}
+  Cluster: {Value: !Ref Cluster}
+  TaskArn: {Value: !Ref Task}
+  Subnets: {Value: !Sub "${SubnetA},${SubnetB}"}
+  Firewall: {Value: !Ref Firewall}

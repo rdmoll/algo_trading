@@ -175,19 +175,68 @@ docker run --rm --env-file .env algo-trading trade --dry-run
 
 The image includes `config.toml`. Rebuild it after changing settings.
 
-## AWS (not built yet)
+## AWS
 
-The plan:
+AWS starts the bot at 9:00 AM New York time on weekdays. It emails you if a run fails.
+A new deployment starts **paused** and **sends no orders**.
 
-1. Store the Docker image in Amazon ECR.
-2. Run it as a short ECS Fargate task.
-3. Start it with EventBridge Scheduler: `cron(0 9 ? * MON-FRI *)`, time zone `America/New_York`.
-   For vwap, use the command `trade --strategy vwap`. The task then runs until about
-   16:00, so give it a timeout of 8 hours rather than a few minutes.
-4. Keep the Alpaca keys in AWS Secrets Manager.
-5. Send logs to CloudWatch, and alert when a task exits with an error.
+### First time
 
-No server or database is needed. Alpaca holds the stop-loss order between runs.
+You need an AWS account, Docker, and Alpaca paper keys in `.env`.
+
+```sh
+brew install awscli
+aws login                  # or however you sign in to AWS
+cp infra/deploy.env.example infra/deploy.env    # then add your email
+infra/deploy.sh deploy     # create everything on AWS
+infra/deploy.sh keys       # copy the Alpaca keys from .env to AWS
+infra/deploy.sh run        # test one run now
+infra/deploy.sh logs       # watch it; Ctrl-C stops watching
+```
+
+AWS will email you a link. **Click it, or you won't get alerts.**
+
+### Turn it on, pause it, or change it
+
+Edit `infra/deploy.env`, commit any code changes, then run `infra/deploy.sh deploy`.
+
+| Setting | Choices |
+|---|---|
+| `MODE` | `dry-run` (no orders), `paper` (practice money), `live` (real money) |
+| `SCHEDULE` | `DISABLED` (paused), `ENABLED` (every weekday) |
+| `STRATEGY` | `rsi`, `vwap` |
+
+- **Pausing does not sell anything.** It also does not stop a run that has started.
+  Any shares you own stay, along with their stop-loss.
+- **Close open trades before changing strategy, or switching between paper and live.**
+- **Paper and live need different Alpaca keys.** Update `.env`, then run `infra/deploy.sh keys`.
+- **Changed `config.toml`?** Commit it and deploy again.
+
+### Remove it
+
+Close open trades first. This deletes the bot, its logs and its images from AWS:
+
+```sh
+aws cloudformation delete-stack --stack-name algo-trading-bot
+aws cloudformation wait stack-delete-complete --stack-name algo-trading-bot
+aws cloudformation delete-stack --stack-name algo-trading-images
+```
+
+Add `--region` if your `AWS_REGION` is not your default.
+
+### How it works
+
+| Part | Job |
+|---|---|
+| ECR | Stores the Docker image |
+| ECS Fargate | Runs the bot, with no server to look after |
+| EventBridge Scheduler | Starts the bot |
+| Secrets Manager | Holds the Alpaca keys |
+| CloudWatch | Keeps logs for 90 days |
+| SNS | Sends email alerts |
+
+If vwap crashes after running for at least a minute, AWS restarts it. A faster crash is
+not restarted, so act on alert emails. Alpaca holds each stop-loss between runs.
 
 ## Code
 
@@ -203,3 +252,5 @@ No server or database is needed. Alpaca holds the stop-loss order between runs.
 | `data.py` | Loads daily and minute prices |
 | `config.py` | Reads `config.toml` and the Alpaca keys |
 | `cli.py` | Runs the commands |
+
+The AWS files are in `infra`.
