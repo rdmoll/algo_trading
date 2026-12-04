@@ -67,14 +67,33 @@ room for fees and slippage. Also test 1 and 2, which are more cautious.
 
 ## Set up
 
-Needs Python 3.11 or newer.
+Use Python 3.11, the version the packages are locked for.
 
 ```sh
 python3.11 -m venv .venv
-.venv/bin/pip install -e '.[dev]'
+.venv/bin/pip install --require-hashes -r requirements-dev.lock
+.venv/bin/pip install --no-deps -e .
 cp .env.example .env      # then add your Alpaca paper keys
 .venv/bin/pytest
 ```
+
+### Package versions
+
+Every package is locked to an exact version, with a checksum for each download.
+
+- `requirements.lock`: what the bot needs. Docker uses this.
+- `requirements-dev.lock`: the same, plus the test tools. Use this on your computer.
+
+Do not edit the lock files by hand. To get newer versions, run this, then the tests:
+
+```sh
+python3.11 -m venv .lock-venv
+.lock-venv/bin/pip install pip-tools
+.lock-venv/bin/pip-compile --upgrade --generate-hashes --strip-extras --no-annotate -o requirements.lock pyproject.toml
+.lock-venv/bin/pip-compile --upgrade --generate-hashes --strip-extras --no-annotate --extra dev -c requirements.lock -o requirements-dev.lock pyproject.toml
+```
+
+Then repeat the two `pip install` commands above and rebuild the Docker image.
 
 ## Settings
 

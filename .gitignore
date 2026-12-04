@@ -1,5 +1,6 @@
 .env
 .venv/
+.lock-venv/
 __pycache__/
 *.egg-info/
 .pytest_cache/
