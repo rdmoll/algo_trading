@@ -19,7 +19,7 @@ from alpaca.trading.requests import (GetCalendarRequest, GetOrdersRequest,
 
 from .config import VwapConfig
 from .data import load_alpaca_minutes
-from .vwap import Signal, add_vwap, decide, position_size, stop_for
+from .vwap import Signal, add_vwap, daily_limit_hit, decide, position_size, stop_for
 
 log = logging.getLogger(__name__)
 NY = ZoneInfo("America/New_York")
@@ -33,6 +33,7 @@ class VwapTrader:
         self.dry_run, self.cancel_timeout = dry_run, cancel_timeout
         self.load_bars, self.sleep = load_bars, sleep
         self.prefix = f"vwap-{symbol}-"
+        self.halted = None   # the date the daily loss limit was hit
         self.session = None  # (open, close) of today, naive New York time
 
     # ---- read from Alpaca ----
@@ -137,8 +138,33 @@ class VwapTrader:
             self._close("left over from an earlier day")
 
     # ---- one minute ----
+    def _loss_limit_hit(self, day):
+        """Check today's loss. Past the limit, close any trade and block new ones.
+
+        Runs before prices are loaded, so missing prices cannot skip it. Alpaca's
+        last_equity is the account value at the previous close, so a restart still
+        counts today's earlier losses.
+        """
+        if self.halted != day:
+            account = self.trading.get_account()
+            equity, start = float(account.equity), float(account.last_equity)
+            if not daily_limit_hit(equity, start, self.cfg):
+                return False
+            self.halted = day
+            log.warning("Daily loss limit hit: account went from %.2f to %.2f. No new trades today",
+                        start, equity)
+        qty, orders = self._qty(), self._open_orders()
+        exit_side = OrderSide.SELL if qty > 0 else OrderSide.BUY
+        if qty and any(o.side == exit_side and o.type == OrderType.MARKET for o in orders):
+            log.info("A closing order is already waiting")
+        elif qty or orders:
+            self._close("daily loss limit")
+        return True
+
     def step(self, now: datetime):
         open_, _ = self.session
+        if self._loss_limit_hit(open_.date()):
+            return
         _, last_at = self._limits()
         minute = now.replace(second=0, microsecond=0)
         bars = self.load_bars(self.data, self.symbol, open_.replace(tzinfo=NY),

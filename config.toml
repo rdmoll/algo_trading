@@ -53,6 +53,11 @@ max_trades_per_day = 4
 risk_pct = 0.005          # aim to lose about 0.5% of the account if the stop is hit
 max_position_pct = 0.95   # most of the account to put in one trade
 
+# Extra limits. Neither can guarantee a maximum loss if price jumps suddenly.
+max_short_pct = 0.25         # most of the account to put in one short
+# After losing this much in a day (open trades count), close up and stop until tomorrow.
+daily_loss_limit_pct = 0.01  # 0.01 = 1%; 0 = off
+
 # Live minute data. "iex" is free but covers only trades on the IEX exchange, so its
 # VWAP differs from the full-market VWAP the backtest uses. "sip" needs a paid plan.
 feed = "iex"

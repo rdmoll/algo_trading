@@ -25,16 +25,18 @@ def frame(rows):
 
 
 class Fake:
-    def __init__(self, qty=0, orders=(), history=(), now="09:41:05", close_hour=16):
+    def __init__(self, qty=0, orders=(), history=(), now="09:41:05", close_hour=16, equity=100_000):
         self.qty, self.orders, self.history = qty, list(orders), list(history)
         self.now = datetime.fromisoformat(f"{DAY} {now}").replace(tzinfo=NY)
+        self.equity = equity
         self.close_hour, self.sent, self.closed = close_hour, [], False
 
     def get_clock(self):
         return NS(timestamp=self.now, is_open=True)
 
     def get_account(self):
-        return NS(trading_blocked=False, account_blocked=False, equity="100000", cash="100000")
+        return NS(trading_blocked=False, account_blocked=False, equity=str(self.equity),
+                  last_equity="100000", cash="100000")
 
     def get_calendar(self, _):
         return [NS(date=DAY, open=datetime(2024, 3, 4, 9, 30),
@@ -146,3 +148,42 @@ def test_half_day_limits():
     t = trader(Fake(close_hour=13), DIP)
     flatten, last = t._limits()
     assert (flatten.time().isoformat(), last.time().isoformat()) == ("12:55:00", "12:50:00")
+
+
+def test_short_size_is_capped():
+    up = [(200 - o, 200 - l, 200 - h, 200 - c, v) for o, h, l, c, v in DIP]
+    o, = step(Fake(), up).sent
+    assert o.qty == int(25_000 / 102)
+
+
+def test_daily_loss_limit_blocks_new_trades():
+    assert step(Fake(equity=99_100), DIP).sent
+    assert not step(Fake(equity=99_000), DIP).sent
+
+
+def test_daily_loss_limit_closes_trades_even_without_prices():
+    for qty, side in ((10, OrderSide.SELL), (-10, OrderSide.BUY)):
+        f = step(Fake(qty=qty, orders=[stop(10, side)], equity=98_900), [])
+        assert f.closed and not f.orders
+    f = step(Fake(qty=10, orders=[stop(10)], equity=98_900), [], dry_run=True)
+    assert not f.closed and f.orders
+
+
+def test_daily_loss_limit_cancels_waiting_entry():
+    f = step(Fake(orders=[stop(5)], equity=98_900), DIP)
+    assert not f.orders and not f.closed
+
+
+def test_daily_loss_limit_keeps_waiting_close_order():
+    close = NS(id=2, side=OrderSide.SELL, type=OrderType.MARKET, qty="10", filled_qty="0")
+    f = step(Fake(qty=10, orders=[close], equity=98_900), DIP)
+    assert f.orders == [close] and not f.closed
+
+
+def test_daily_loss_limit_lasts_all_day():
+    f = Fake(equity=98_900)
+    t = trader(f, DIP)
+    t.step(f.now.replace(tzinfo=None))
+    f.equity = 100_000
+    t.step(f.now.replace(tzinfo=None))
+    assert not f.sent

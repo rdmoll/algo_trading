@@ -9,7 +9,7 @@ import pandas as pd
 
 from .backtest import BacktestResult, _curve_stats
 from .config import VwapConfig
-from .vwap import Signal, add_vwap, decide, position_size, stop_for
+from .vwap import Signal, add_vwap, daily_limit_hit, decide, position_size, stop_for
 
 COLUMNS = ["entry_time", "exit_time", "side", "qty", "entry_price", "exit_price", "pnl",
            "return", "reason"]
@@ -36,6 +36,7 @@ def run_vwap_backtest(bars: pd.DataFrame, cfg: VwapConfig, cash: float = 100_000
     entry_time = None
     pending, pending_stop = Signal.HOLD, 0.0
     entries, held_bars = 0, 0
+    day_start, halted = cash, False
     trades, curve = [], {}
 
     def close_trade(when, raw_price, reason):
@@ -54,9 +55,10 @@ def run_vwap_backtest(bars: pd.DataFrame, cfg: VwapConfig, cash: float = 100_000
         when, now = idx[i], times[i]
         if i == 0 or days[i] != days[i - 1]:
             entries, pending = 0, Signal.HOLD
+            day_start, halted = cash, False  # always flat overnight
         # 1. Act on the last bar's signal at this bar's open.
         if qty and pending is Signal.EXIT:
-            close_trade(when, row["open"], "back to vwap")
+            close_trade(when, row["open"], "daily loss limit" if halted else "back to vwap")
         elif not qty and pending in (Signal.LONG, Signal.SHORT):
             side = 1 if pending is Signal.LONG else -1
             # If price opens beyond the stop, the trade is skipped.
@@ -86,6 +88,11 @@ def run_vwap_backtest(bars: pd.DataFrame, cfg: VwapConfig, cash: float = 100_000
             curve[days[i]] = cash
             continue
         side = (qty > 0) - (qty < 0)
+        # Once the daily limit is hit, close any trade and stop until tomorrow.
+        halted = halted or daily_limit_hit(cash + qty * row["close"], day_start, cfg)
+        if halted:
+            pending = Signal.EXIT if qty else Signal.HOLD
+            continue
         pending = decide(row, side, cfg, now, entries)
         if pending in (Signal.LONG, Signal.SHORT):
             pending_stop = stop_for(row, 1 if pending is Signal.LONG else -1, cfg)

@@ -67,13 +67,20 @@ def stop_for(row, side: int, cfg: VwapConfig) -> float:
     return round(row["vwap"] - side * cfg.stop_sigma * row["sigma"], 2)
 
 
+def daily_limit_hit(equity: float, day_start: float, cfg: VwapConfig) -> bool:
+    """True once today's loss, counting any open trade, reaches the daily limit."""
+    limit = cfg.daily_loss_limit_pct
+    return limit > 0 and equity <= day_start * (1 - limit)
+
+
 def position_size(equity: float, cash: float, price: float, stop: float, side: int,
                   cfg: VwapConfig) -> int:
-    """Whole shares. Longs never use borrowed money; shorts are capped by equity."""
+    """Whole shares. Longs never use borrowed money; shorts are capped by max_short_pct."""
     risk_per_share = abs(price - stop)
     if risk_per_share <= 0 or price <= 0:
         return 0
     by_risk = equity * cfg.risk_pct / risk_per_share
     budget = equity if side < 0 else min(equity, cash)
-    by_cap = budget * cfg.max_position_pct / price
+    cap = min(cfg.max_position_pct, cfg.max_short_pct) if side < 0 else cfg.max_position_pct
+    by_cap = budget * cap / price
     return max(0, math.floor(min(by_risk, by_cap)))

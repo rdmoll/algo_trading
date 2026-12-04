@@ -68,6 +68,8 @@ class VwapConfig:
     max_trades_per_day: int = 4
     risk_pct: float = 0.005         # share of the account to lose if stopped out
     max_position_pct: float = 0.95  # most of the account in one trade
+    max_short_pct: float = 0.25     # most of the account in one short
+    daily_loss_limit_pct: float = 0.01  # stop for the day after this loss; 0 = off
     feed: str = "iex"               # live data: "iex" (free) or "sip" (paid plan)
 
     def __post_init__(self):
@@ -83,6 +85,10 @@ class VwapConfig:
             raise ValueError("risk_pct must be between 0 and 1")
         if not 0 < self.max_position_pct <= 1:
             raise ValueError("max_position_pct must be above 0 and at most 1")
+        if not 0 < self.max_short_pct <= 1:
+            raise ValueError("max_short_pct must be above 0 and at most 1")
+        if not 0 <= self.daily_loss_limit_pct < 1:
+            raise ValueError("daily_loss_limit_pct must be at least 0 and below 1")
         if self.feed not in ("iex", "sip"):
             raise ValueError('feed must be "iex" or "sip"')
 

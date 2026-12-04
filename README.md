@@ -49,7 +49,13 @@ Sigma measures how far prices have spread around it. Each rule uses a finished
 | Exit | A bar closes back at or past VWAP |
 | Stop-loss | VWAP minus 3 sigma for a buy (plus for a short), set when the signal fires |
 | End of day | Close any trade at 15:55, or 5 minutes before an early close |
+| Short size | At most 25% of the account (`max_short_pct`) |
+| Daily loss limit | After losing 1% of the account in a day, close any trade and stop until tomorrow (`daily_loss_limit_pct`) |
 | Limits | At most 4 trades a day; aim to lose about 0.5% of the account if the stop is hit |
+
+The daily loss limit counts open trades and is checked once a minute. A sudden jump
+can still lose more than 1%. The live bot compares the account with its value at the
+previous close, so moving money in or out, or other trades, will affect it.
 
 All of these are settings in the `[vwap]` section of `config.toml`.
 
