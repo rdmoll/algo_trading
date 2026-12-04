@@ -1,11 +1,12 @@
 # SPY trading bot
 
-Two strategies for trading SPY. Pick one with `--strategy`:
+Three strategies for trading SPY. Pick one with `--strategy`:
 
 | Strategy | Style | Summary |
 |---|---|---|
 | `rsi` (default) | Daily, holds for days | Buys a short dip, but only when the long-term trend is up |
 | `vwap` | Intraday, flat by the close | Fades stretches away from VWAP on 1-minute bars |
+| `trend` (backtest only) | Daily, holds for months | Owns SPY while it is above its 200-day average, else holds cash |
 
 Uses practice money (Alpaca paper trading) by default.
 
@@ -23,6 +24,17 @@ Each rule uses the finished day's prices. Orders fill at the next market open.
 RSI is a 0-100 score. A low score means the price has been falling.
 
 A stop-loss is not a guaranteed price. If SPY opens below the stop, the loss is bigger.
+
+## Rules: trend
+
+| Step | Rule |
+|---|---|
+| Buy | SPY closes above its 200-day average; buy at the next open |
+| Sell | SPY closes at or below its 200-day average; sell at the next open |
+| Stop-loss | None. Dropping below the average is the exit |
+| Trade size | 98% of the account |
+
+Change these in the `[trend]` section of `config.toml`. This strategy cannot trade live yet.
 
 ## Rules: vwap
 
@@ -59,7 +71,7 @@ cp .env.example .env      # then add your Alpaca paper keys
 
 ## Settings
 
-Edit `config.toml`. It holds the symbol, both strategies' rules and backtest settings.
+Edit `config.toml`. It holds the symbol, each strategy's rules and backtest settings.
 Anything you leave out uses its default. A misspelled setting gives an error.
 
 Keys and the paper/live switch stay in `.env`. Never put keys in `config.toml`.
@@ -71,13 +83,14 @@ Use `--config other.toml` to load a different file. Run commands from this folde
 
 ```sh
 .venv/bin/algo-trading backtest --out results
+.venv/bin/algo-trading backtest --strategy trend --start 1994-01-01
 .venv/bin/algo-trading backtest --strategy vwap --start 2024-01-01 --out results-vwap
 ```
 
 Useful options: `--start`, `--end`, `--slippage-bps`, and `--csv prices.csv`.
 With a CSV, Alpaca keys are not needed.
 
-- rsi needs daily prices with these columns: `date,open,high,low,close,volume`.
+- rsi and trend need daily prices with these columns: `date,open,high,low,close,volume`.
 - vwap needs 1-minute prices with `timestamp,open,high,low,close,volume`, and
   optionally `vwap` (each bar's own average price, which Alpaca provides). Timestamps
   are bar starts in New York time, unless the time zone is written in. Bars outside
@@ -157,6 +170,7 @@ No server or database is needed. Alpaca holds the stop-loss order between runs.
 | `strategy.py` | rsi trading rules, shared by the backtest and the live bot |
 | `backtest.py` | Replays the rsi rules on old prices |
 | `trader.py` | Sends and checks Alpaca orders for rsi |
+| `trend.py` | trend rules and backtest |
 | `vwap.py` | vwap trading rules, shared by its backtest and live bot |
 | `vwap_backtest.py` | Replays the vwap rules on old minute prices |
 | `vwap_trader.py` | Trades vwap live, minute by minute |

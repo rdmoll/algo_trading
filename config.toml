@@ -26,7 +26,7 @@ max_position_pct = 0.95   # most of the account to put in one trade
 start = "2017-01-01"      # first possible trade date
 end = ""                  # last date; "" = newest price available
 cash = 100000.0           # starting money
-slippage_bps = 2.0        # cost per buy or sell; 2 = 0.02%
+slippage_bps = 0.5        # cost per buy or sell; 2 = 0.02%
 
 # Price files. "" = download prices from Alpaca (needs keys).
 # The files' prices must be for the symbol above.
@@ -56,3 +56,9 @@ max_position_pct = 0.95   # most of the account to put in one trade
 # Live minute data. "iex" is free but covers only trades on the IEX exchange, so its
 # VWAP differs from the full-market VWAP the backtest uses. "sip" needs a paid plan.
 feed = "iex"
+
+[trend]
+# Settings for the trend strategy (--strategy trend). Backtest only for now.
+# Own the symbol while it closes above its trend_days average, else hold cash.
+trend_days = 200
+max_position_pct = 0.98   # the rest stays in cash to allow for price gaps

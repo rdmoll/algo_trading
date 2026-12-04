@@ -15,6 +15,7 @@ from .data import load_alpaca, load_alpaca_minutes, load_csv, load_minute_csv
 STRATEGIES = {
     "rsi": "daily: buy a short dip in an uptrend (2-day RSI), hold for days",
     "vwap": "intraday: fade stretches away from VWAP on minute bars, flat by the close",
+    "trend": "daily: own the symbol while above its long-term average (backtest only)",
 }
 
 
@@ -30,7 +31,7 @@ def main(argv=None):
                         + " (default: rsi)")
     # Backtest options left off the command line use the settings file.
     bt = sub.add_parser("backtest", parents=[shared], help="test a strategy on past prices")
-    bt.add_argument("--csv", help="price file: daily for rsi, minute bars for vwap")
+    bt.add_argument("--csv", help="price file: daily for rsi and trend, minute bars for vwap")
     bt.add_argument("--start", help="first possible trade date")
     bt.add_argument("--end", help="last date")
     bt.add_argument("--cash", type=float, help="starting money")
@@ -49,9 +50,13 @@ def main(argv=None):
             bt_cfg = replace(settings.backtest, **{k: v for k, v in given.items() if v is not None})
             if args.strategy == "vwap":
                 _backtest_vwap(bt_cfg, settings)
+            elif args.strategy == "trend":
+                _backtest_trend(bt_cfg, settings)
             else:
                 _backtest(bt_cfg, settings.strategy)
         else:
+            if args.strategy == "trend":
+                raise ValueError("The trend strategy can only be backtested for now")
             from .trader import make_clients
             alpaca = AlpacaConfig.from_env()
             logging.info("Account type: %s, strategy: %s",
@@ -75,18 +80,32 @@ def _dates(bt):
     return start, end
 
 
-def _backtest(bt, cfg):
+def _daily_bars(bt, symbol, trend_days):
+    """Daily prices up to `end`, with enough early history for the averages."""
     start, end = _dates(bt)
     if bt.csv:
         bars = load_csv(bt.csv)
     else:
         from .trader import make_clients
         _, data = make_clients(AlpacaConfig.from_env())
-        warmup = timedelta(days=cfg.trend_days * 2)
-        bars = load_alpaca(data, cfg.symbol, (start - warmup).replace(tzinfo=timezone.utc),
+        warmup = timedelta(days=trend_days * 2)
+        bars = load_alpaca(data, symbol, (start - warmup).replace(tzinfo=timezone.utc),
                            (end + timedelta(days=1)).replace(tzinfo=timezone.utc) if end else None)
     if end:
         bars = bars[bars.index <= end]
+    return bars, start
+
+
+def _backtest_trend(bt, settings):
+    from .trend import run_trend_backtest
+    symbol, cfg = settings.strategy.symbol, settings.trend
+    bars, start = _daily_bars(bt, symbol, cfg.trend_days)
+    result = run_trend_backtest(bars, cfg, bt.cash, bt.slippage_bps, start)
+    _report(result, f"{symbol} trend strategy, prices from {bt.csv or 'Alpaca'}", bt)
+
+
+def _backtest(bt, cfg):
+    bars, start = _daily_bars(bt, cfg.symbol, cfg.trend_days)
     result = run_backtest(bars, cfg, bt.cash, bt.slippage_bps, start)
     _report(result, f"{cfg.symbol} rsi strategy, prices from {bt.csv or 'Alpaca'}", bt)
 

@@ -35,6 +35,19 @@ class StrategyConfig:
             raise ValueError("max_position_pct must be above 0 and at most 1")
 
 
+@dataclass(frozen=True)
+class TrendConfig:
+    """Own the symbol while it closes above its long-term average."""
+    trend_days: int = 200
+    max_position_pct: float = 0.98  # the rest stays in cash to allow for price gaps
+
+    def __post_init__(self):
+        if self.trend_days < 2:
+            raise ValueError("trend_days must be at least 2")
+        if not 0 < self.max_position_pct <= 1:
+            raise ValueError("max_position_pct must be above 0 and at most 1")
+
+
 def _clock(value: str, name: str) -> time:
     try:
         return time.fromisoformat(value)
@@ -86,7 +99,7 @@ class BacktestConfig:
     end: str = ""              # "" = newest price available
     cash: float = 100_000.0
     slippage_bps: float = 2.0  # cost per fill: 2 = 0.02%
-    csv: str = ""              # daily prices for rsi; "" = download from Alpaca
+    csv: str = ""              # daily prices for rsi and trend; "" = download from Alpaca
     minute_csv: str = ""       # minute prices for vwap; "" = download from Alpaca
     out: str = ""              # "" = don't save files
 
@@ -133,6 +146,7 @@ class Settings(NamedTuple):
     strategy: StrategyConfig  # symbol and the rsi rules
     backtest: BacktestConfig
     vwap: VwapConfig
+    trend: TrendConfig
 
 
 def load_settings(path="config.toml") -> Settings:
@@ -142,12 +156,13 @@ def load_settings(path="config.toml") -> Settings:
         raise ValueError(f"Settings file not found: {path} (use --config to choose one)")
     try:
         raw = tomllib.loads(path.read_text(encoding="utf-8"))
-        unknown = sorted(set(raw) - {"strategy", "backtest", "vwap"})
+        unknown = sorted(set(raw) - {"strategy", "backtest", "vwap", "trend"})
         if unknown:
             raise ValueError(f"Unknown section or setting: {', '.join(unknown)}")
         return Settings(_section(StrategyConfig, "strategy", raw.get("strategy", {})),
                         _section(BacktestConfig, "backtest", raw.get("backtest", {})),
-                        _section(VwapConfig, "vwap", raw.get("vwap", {})))
+                        _section(VwapConfig, "vwap", raw.get("vwap", {})),
+                        _section(TrendConfig, "trend", raw.get("trend", {})))
     except ValueError as e:
         raise ValueError(f"{path}: {e}") from None
 
