@@ -19,6 +19,11 @@ class BacktestResult:
     stats: dict
 
 
+def periods_per_year(index: pd.DatetimeIndex) -> int:
+    """Trading days a year: 365 if prices include weekends (crypto), else 252."""
+    return 365 if (index.day_of_week >= 5).any() else 252
+
+
 def _curve_stats(curve: pd.Series) -> dict:
     daily = curve.pct_change().dropna()
     years = (curve.index[-1] - curve.index[0]).days / 365.25
@@ -28,13 +33,16 @@ def _curve_stats(curve: pd.Series) -> dict:
         "total_return": growth - 1,
         "cagr": growth ** (1 / years) - 1 if years > 0 else 0.0,
         "max_drawdown": (curve / curve.cummax() - 1).min(),
-        "sharpe": daily.mean() / std * 252 ** 0.5 if std > 0 else 0.0,
+        "sharpe": daily.mean() / std * periods_per_year(curve.index) ** 0.5 if std > 0 else 0.0,
     }
 
 
 def run_backtest(bars: pd.DataFrame, cfg: StrategyConfig, cash: float = 100_000.0,
-                 slippage_bps: float = 2.0, start=None) -> BacktestResult:
-    """slippage_bps makes each fill worse: 2 = 0.02%. `start` is the first trade date."""
+                 slippage_bps: float = 2.0, start=None, fractional: bool = False) -> BacktestResult:
+    """slippage_bps makes each fill worse: 2 = 0.02%. `start` is the first trade date.
+
+    fractional allows buying part of a unit, as with crypto.
+    """
     data = add_indicators(bars, cfg)
     ready = data[["trend", "exit_avg", "rsi"]].notna().all(axis=1)
     if start is not None:
@@ -69,7 +77,7 @@ def run_backtest(bars: pd.DataFrame, cfg: StrategyConfig, cash: float = 100_000.
             planned_stop = stop_price(prev["close"], cfg)
             # If price opens below the stop, the trade is skipped.
             if row["open"] > planned_stop:
-                size = position_size(cash, cash, prev["close"], cfg)
+                size = position_size(cash, cash, prev["close"], cfg, fractional)
                 price = row["open"] * (1 + slip)
                 if size and size * price <= cash:
                     qty, stop, entry_price, entry_date = size, planned_stop, price, date

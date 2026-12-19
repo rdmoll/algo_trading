@@ -1,10 +1,10 @@
 """The trading rules. The backtest and the live bot both use this file."""
-import math
 from enum import Enum
 
 import pandas as pd
 
 from .config import StrategyConfig
+from .data import round_down
 
 
 class Action(str, Enum):
@@ -45,8 +45,9 @@ def stop_price(price: float, cfg: StrategyConfig) -> float:
     return round(price * (1 - cfg.stop_pct), 2)
 
 
-def position_size(equity: float, cash: float, price: float, cfg: StrategyConfig) -> int:
-    """Whole shares to buy. Never uses borrowed money."""
+def position_size(equity: float, cash: float, price: float, cfg: StrategyConfig,
+                  fractional: bool = False) -> float:
+    """Whole shares to buy, or a fraction if allowed. Never uses borrowed money."""
     by_risk = equity * cfg.risk_pct / (price * cfg.stop_pct)
     by_cap = min(equity * cfg.max_position_pct, cash * cfg.max_position_pct) / price
-    return max(0, math.floor(min(by_risk, by_cap)))
+    return round_down(min(by_risk, by_cap), fractional)

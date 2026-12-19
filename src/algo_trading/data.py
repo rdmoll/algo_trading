@@ -1,9 +1,27 @@
 """Load daily prices from Alpaca or a CSV file."""
+import math
 from datetime import datetime, timedelta, timezone
 
 import pandas as pd
 
 COLUMNS = ["open", "high", "low", "close", "volume"]
+
+
+def is_crypto(symbol: str) -> bool:
+    """Alpaca writes crypto pairs with a slash, like BTC/USD."""
+    return "/" in symbol
+
+
+def file_name(symbol: str) -> str:
+    """Price file name for a symbol: SPY is spy.csv, BTC/USD is btc-usd.csv."""
+    return symbol.lower().replace("/", "-") + ".csv"
+
+
+def round_down(qty: float, fractional: bool) -> float:
+    """Whole shares for stocks; crypto can buy a fraction, to 6 decimal places."""
+    if not fractional:
+        return max(0, math.floor(qty))
+    return max(0.0, math.floor(qty * 1e6) / 1e6)
 
 
 def clean(bars: pd.DataFrame) -> pd.DataFrame:
@@ -73,6 +91,23 @@ def load_alpaca_minutes(client, symbol: str, start: datetime, end: datetime | No
     if df.empty:
         return pd.DataFrame(columns=COLUMNS, index=pd.DatetimeIndex([]), dtype=float)
     return clean_minutes(df.xs(symbol, level="symbol"))
+
+
+def load_alpaca_crypto(symbol: str, start: datetime, end: datetime | None = None) -> pd.DataFrame:
+    """Daily crypto bars from Alpaca. Days run midnight to midnight UTC. No keys needed."""
+    from alpaca.data.historical import CryptoHistoricalDataClient
+    from alpaca.data.requests import CryptoBarsRequest
+    from alpaca.data.timeframe import TimeFrame
+
+    request = CryptoBarsRequest(symbol_or_symbols=symbol, timeframe=TimeFrame.Day,
+                                start=start, end=end)
+    df = CryptoHistoricalDataClient().get_crypto_bars(request).df
+    if df.empty:
+        raise ValueError(f"Alpaca returned no prices for {symbol}")
+    df = df.xs(symbol, level="symbol")
+    df.index = df.index.tz_convert("UTC").normalize().tz_localize(None)
+    today = pd.Timestamp(datetime.now(timezone.utc).date())
+    return clean(df[df.index < today])  # today's bar is not finished
 
 
 def load_alpaca(client, symbol: str, start: datetime, end: datetime | None = None) -> pd.DataFrame:

@@ -145,6 +145,28 @@ next to buy-and-hold, and splits the run in two:
 Each period starts with fresh cash. `--strategies trend` picks some, and `--out results`
 saves `comparison.csv`. vwap needs minute prices, so it is not included yet.
 
+To compare several stocks, ETFs or crypto pairs at once, download them and point at the folder:
+
+```sh
+.venv/bin/python scripts/download_data.py --symbols SPY,QQQ,AAPL,NVDA,BTC/USD,ETH/USD
+.venv/bin/algo-trading compare --csv-dir data --symbols SPY,QQQ,AAPL,NVDA,BTC/USD,ETH/USD
+```
+
+Each symbol gets its own report, then one table of test-year Sharpe ratios. Without
+`--csv-dir`, prices come from Alpaca: stocks need your keys, crypto does not.
+
+### Crypto
+
+Write crypto pairs as Alpaca does, like `BTC/USD`. rsi and trend can backtest them;
+vwap cannot, and nothing can trade them yet. A few differences from stocks:
+
+- Crypto trades every day, so its days run midnight to midnight UTC, and Sharpe ratios
+  count 365 days a year instead of 252.
+- The backtest can buy a fraction of a coin (to 6 decimal places).
+- Crypto spreads and fees are much bigger than SPY's. Alpaca charges up to 0.25% a
+  side, so test with `--slippage-bps 25` or more.
+- Alpaca's crypto prices only go back a few years. Yahoo's go back further.
+
 ### Get prices without Alpaca keys
 
 ```sh
@@ -152,7 +174,8 @@ saves `comparison.csv`. vwap needs minute prices, so it is not included yet.
 ```
 
 This downloads Yahoo Finance prices for the symbol in `config.toml` and saves
-them as `data/<symbol>.csv`. Set `csv` in `config.toml` to that file to use it.
+them as `data/<symbol>.csv` (`BTC/USD` becomes `data/btc-usd.csv`). Add
+`--symbols SPY,AAPL,BTC/USD` to download several. Set `csv` in `config.toml` to that file to use it.
 Run it again for newer prices. Yahoo does not officially support this download.
 
 ## Trade
