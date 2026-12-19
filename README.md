@@ -127,6 +127,24 @@ year, so a long backtest takes a few minutes to download. Use `--start` to keep 
 
 Prices are adjusted for dividends. Taxes and interest on cash are left out.
 
+### Compare strategies
+
+```sh
+.venv/bin/algo-trading compare
+.venv/bin/algo-trading compare --start 2000-01-01 --test-start 2020-01-01 --slippage-bps 2
+```
+
+This backtests every daily strategy (rsi and trend) on the same prices and costs,
+next to buy-and-hold, and splits the run in two:
+
+- **Tuning years:** change settings while looking at these.
+- **Test years:** the newest years, held back (3 by default, or set `test_start` or
+  `test_years` in `config.toml`). Check these only after you finish tuning. A strategy
+  that does well in the tuning years but not the test years was probably fitted to luck.
+
+Each period starts with fresh cash. `--strategies trend` picks some, and `--out results`
+saves `comparison.csv`. vwap needs minute prices, so it is not included yet.
+
 ### Get prices without Alpaca keys
 
 ```sh

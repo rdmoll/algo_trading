@@ -1,4 +1,4 @@
-"""Command line: `algo-trading backtest` and `algo-trading trade`, for either strategy."""
+"""Command line: `algo-trading backtest`, `compare` and `trade`."""
 import argparse
 import logging
 import sys
@@ -9,6 +9,7 @@ from pathlib import Path
 from dotenv import find_dotenv, load_dotenv
 
 from .backtest import format_report, run_backtest
+from .compare import DAILY, compare, format_comparison, warmup_days
 from .config import AlpacaConfig, BacktestConfig, load_settings
 from .data import load_alpaca, load_alpaca_minutes, load_csv, load_minute_csv
 
@@ -37,13 +38,30 @@ def main(argv=None):
     bt.add_argument("--cash", type=float, help="starting money")
     bt.add_argument("--slippage-bps", type=float, help="2 means 0.02%% per fill")
     bt.add_argument("--out", help="folder for trades.csv and equity.csv")
+    cmp = sub.add_parser("compare", help="backtest every daily strategy side by side, "
+                         "with the newest years held back as a test period")
+    cmp.add_argument("--config", default="config.toml", help="settings file")
+    cmp.add_argument("--strategies", default=",".join(DAILY),
+                     help=f"comma-separated, from: {', '.join(DAILY)} (default: all)")
+    cmp.add_argument("--csv", help="daily price file")
+    cmp.add_argument("--start", help="first possible trade date")
+    cmp.add_argument("--end", help="last date")
+    cmp.add_argument("--test-start", help="first day of the test years")
+    cmp.add_argument("--test-years", type=float, help="years to hold back, if no --test-start")
+    cmp.add_argument("--cash", type=float, help="starting money")
+    cmp.add_argument("--slippage-bps", type=float, help="2 means 0.02%% per fill")
+    cmp.add_argument("--out", help="folder for comparison.csv")
     tr = sub.add_parser("trade", parents=[shared],
                         help="rsi: check once and quit; vwap: trade until the close")
     tr.add_argument("--dry-run", action="store_true", help="log the plan but send no orders")
     args = parser.parse_args(argv)
     try:
         settings = load_settings(args.config)
-        if args.command == "backtest":
+        if args.command == "compare":
+            given = {f.name: getattr(args, f.name, None) for f in fields(BacktestConfig)}
+            bt_cfg = replace(settings.backtest, **{k: v for k, v in given.items() if v is not None})
+            _compare(bt_cfg, settings, [n.strip() for n in args.strategies.split(",") if n.strip()])
+        elif args.command == "backtest":
             given = {f.name: getattr(args, f.name, None) for f in fields(BacktestConfig)}
             if args.strategy == "vwap":
                 given["minute_csv"], given["csv"] = given["csv"], None
@@ -94,6 +112,20 @@ def _daily_bars(bt, symbol, trend_days):
     if end:
         bars = bars[bars.index <= end]
     return bars, start
+
+
+def _compare(bt, settings, names):
+    symbol = settings.strategy.symbol
+    bars, _ = _daily_bars(bt, symbol, warmup_days(settings))
+    table = compare(bars, settings, bt, names)
+    print(format_comparison(table, symbol))
+    print(f"\nPrices from {bt.csv or 'Alpaca'}; costs {bt.slippage_bps:g} bps per fill. "
+          "vwap needs minute prices: use `backtest --strategy vwap`.")
+    if bt.out:
+        out = Path(bt.out)
+        out.mkdir(parents=True, exist_ok=True)
+        table.to_csv(out / "comparison.csv", index=False)
+        print(f"Saved details to {out}/comparison.csv")
 
 
 def _backtest_trend(bt, settings):
