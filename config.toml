@@ -35,6 +35,11 @@ minute_csv = ""           # minute prices, for the vwap strategy
 
 out = ""                  # folder for trades.csv and equity.csv; "" = don't save
 
+# For `algo-trading compare`: the newest years are held back as a test period.
+# Tune settings on the earlier years only, then check the test years.
+test_start = ""           # first test day, like "2023-01-01"; "" = use test_years
+test_years = 3.0          # with test_start = "", hold back this many years
+
 [vwap]
 # Settings for the vwap strategy (--strategy vwap). Intraday: every trade is closed
 # the same day. Times are New York time and refer to the start of a 1-minute bar.

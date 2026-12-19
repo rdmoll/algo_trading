@@ -108,9 +108,11 @@ class BacktestConfig:
     csv: str = ""              # daily prices for rsi and trend; "" = download from Alpaca
     minute_csv: str = ""       # minute prices for vwap; "" = download from Alpaca
     out: str = ""              # "" = don't save files
+    test_start: str = ""       # compare: first day of the held-back test years
+    test_years: float = 3.0    # compare: if test_start is "", hold back this many years
 
     def __post_init__(self):
-        for name in ("start", "end"):
+        for name in ("start", "end", "test_start"):
             value = getattr(self, name)
             if value or name == "start":
                 try:
@@ -123,6 +125,10 @@ class BacktestConfig:
             raise ValueError("cash must be above 0")
         if not 0 <= self.slippage_bps < 10_000:
             raise ValueError("slippage_bps must be at least 0 and below 10000")
+        if self.test_start and date.fromisoformat(self.test_start) <= date.fromisoformat(self.start):
+            raise ValueError("test_start must be after start")
+        if not (math.isfinite(self.test_years) and self.test_years > 0):
+            raise ValueError("test_years must be above 0")
 
 
 def _section(cls, name, table):
@@ -138,7 +144,7 @@ def _section(cls, name, table):
         want = type(defaults[key])
         if want is float and type(value) is int:
             value = float(value)
-        if key in ("start", "end") and type(value) is date:  # TOML date without quotes
+        if key in ("start", "end", "test_start") and type(value) is date:  # TOML date without quotes
             value = value.isoformat()
         if want is str and type(value) is time:  # TOML time without quotes
             value = value.strftime("%H:%M")
