@@ -10,7 +10,8 @@ import pandas as pd
 from dotenv import find_dotenv, load_dotenv
 
 from .backtest import format_report, run_backtest
-from .compare import DAILY, compare, format_comparison, format_summary, warmup_days
+from .compare import (DAILY, compare, compare_rotation, format_comparison, format_summary,
+                      warmup_days)
 from .config import AlpacaConfig, BacktestConfig, load_settings
 from .data import (file_name, is_crypto, load_alpaca, load_alpaca_crypto,
                    load_alpaca_minutes, load_csv, load_minute_csv)
@@ -19,7 +20,10 @@ STRATEGIES = {
     "rsi": "daily: buy a short dip in an uptrend (2-day RSI), hold for days",
     "vwap": "intraday: fade stretches away from VWAP on minute bars, flat by the close",
     "trend": "daily: own the symbol while above its long-term average (backtest only)",
+    "breakout": "daily: buy a new 50-day high, sell a new 20-day low (backtest only)",
+    "rotation": "monthly: hold the ETFs or coins that rose most lately (backtest only)",
 }
+BACKTEST_ONLY = ("trend", "breakout", "rotation")
 
 
 def main(argv=None):
@@ -40,11 +44,14 @@ def main(argv=None):
     bt.add_argument("--cash", type=float, help="starting money")
     bt.add_argument("--slippage-bps", type=float, help="2 means 0.02%% per fill")
     bt.add_argument("--out", help="folder for trades.csv and equity.csv")
+    bt.add_argument("--csv-dir", help="rotation: read each symbol's prices from this folder "
+                    "(spy.csv, btc-usd.csv); otherwise download from Alpaca")
     cmp = sub.add_parser("compare", help="backtest every daily strategy side by side, "
                          "with the newest years held back as a test period")
     cmp.add_argument("--config", default="config.toml", help="settings file")
     cmp.add_argument("--strategies", default=",".join(DAILY),
-                     help=f"comma-separated, from: {', '.join(DAILY)} (default: all)")
+                     help=f"comma-separated, from: {', '.join(DAILY)}, rotation "
+                     f"(default: {','.join(DAILY)}). rotation uses the symbols in [rotation]")
     cmp.add_argument("--symbols", help="comma-separated, like SPY,AAPL,BTC/USD "
                      "(default: the symbol in the settings file)")
     cmp.add_argument("--csv", help="daily price file, for one symbol")
@@ -66,8 +73,12 @@ def main(argv=None):
         if args.command == "compare":
             given = {f.name: getattr(args, f.name, None) for f in fields(BacktestConfig)}
             bt_cfg = replace(settings.backtest, **{k: v for k, v in given.items() if v is not None})
-            _compare(bt_cfg, settings, _names(args.strategies), _names(args.symbols or ""),
-                     args.csv_dir)
+            names = _names(args.strategies)
+            daily = [n for n in names if n != "rotation"]
+            if daily or "rotation" not in names:
+                _compare(bt_cfg, settings, daily, _names(args.symbols or ""), args.csv_dir)
+            if "rotation" in names:
+                _compare_rotation(bt_cfg, settings, args.csv_dir)
         elif args.command == "backtest":
             given = {f.name: getattr(args, f.name, None) for f in fields(BacktestConfig)}
             if args.strategy == "vwap":
@@ -77,11 +88,15 @@ def main(argv=None):
                 _backtest_vwap(bt_cfg, settings)
             elif args.strategy == "trend":
                 _backtest_trend(bt_cfg, settings)
+            elif args.strategy == "breakout":
+                _backtest_breakout(bt_cfg, settings)
+            elif args.strategy == "rotation":
+                _backtest_rotation(bt_cfg, settings, args.csv_dir)
             else:
                 _backtest(bt_cfg, settings.strategy)
         else:
-            if args.strategy == "trend":
-                raise ValueError("The trend strategy can only be backtested for now")
+            if args.strategy in BACKTEST_ONLY:
+                raise ValueError(f"The {args.strategy} strategy can only be backtested for now")
             if is_crypto(settings.strategy.symbol):
                 raise ValueError("Crypto can only be backtested for now")
             from .trader import make_clients
@@ -142,7 +157,9 @@ def _compare(bt, settings, names, symbols, csv_dir):
         csv = str(Path(csv_dir) / file_name(symbol)) if csv_dir else "" if symbols else bt.csv
         bars, _ = _daily_bars(replace(bt, csv=csv), symbol, warmup_days(one))
         tables[symbol] = compare(bars, one, bt, names)
-        print(format_comparison(tables[symbol], symbol), end="\n\n")
+        print(format_comparison(tables[symbol],
+                                f"{symbol}: every daily strategy, same prices and costs"),
+              end="\n\n")
     if len(tables) > 1:
         print(format_summary(tables), end="\n\n")
     print(f"Costs: {bt.slippage_bps:g} bps per fill. Crypto Sharpe ratios count 365 days a "
@@ -153,6 +170,46 @@ def _compare(bt, settings, names, symbols, csv_dir):
         table = pd.concat(tables, names=["symbol"]).reset_index(level=0)
         table.to_csv(out / "comparison.csv", index=False)
         print(f"Saved details to {out}/comparison.csv")
+
+
+def _rotation_prices(bt, settings, csv_dir):
+    days = settings.rotation.lookback_days + 1
+    prices = {}
+    for symbol in settings.rotation.symbols:
+        csv = str(Path(csv_dir) / file_name(symbol)) if csv_dir else ""
+        prices[symbol], _ = _daily_bars(replace(bt, csv=csv), symbol, days)
+    return prices
+
+
+def _compare_rotation(bt, settings, csv_dir):
+    cfg = settings.rotation
+    table = compare_rotation(_rotation_prices(bt, settings, csv_dir), settings, bt)
+    print(format_comparison(table, f"Momentum rotation: hold the top {cfg.hold} of "
+                            f"{', '.join(cfg.symbols)}; buy & hold is {cfg.benchmark}"))
+    print(f"\nCosts: {bt.slippage_bps:g} bps per fill.")
+    if bt.out:
+        out = Path(bt.out)
+        out.mkdir(parents=True, exist_ok=True)
+        table.to_csv(out / "rotation_comparison.csv", index=False)
+        print(f"Saved details to {out}/rotation_comparison.csv")
+
+
+def _backtest_rotation(bt, settings, csv_dir):
+    from .rotation import run_rotation_backtest
+    cfg = settings.rotation
+    start, _ = _dates(bt)
+    result = run_rotation_backtest(_rotation_prices(bt, settings, csv_dir), cfg, bt.cash,
+                                   bt.slippage_bps, start)
+    _report(result, f"Momentum rotation over {', '.join(cfg.symbols)}, top {cfg.hold}; "
+            f"buy & hold is {cfg.benchmark}; prices from {csv_dir or 'Alpaca'}", bt)
+
+
+def _backtest_breakout(bt, settings):
+    from .breakout import run_breakout_backtest
+    symbol, cfg = settings.strategy.symbol, settings.breakout
+    bars, start = _daily_bars(bt, symbol, max(cfg.entry_days, cfg.exit_days) + 1)
+    result = run_breakout_backtest(bars, cfg, bt.cash, bt.slippage_bps, start, is_crypto(symbol))
+    _report(result, f"{symbol} breakout strategy, prices from {bt.csv or 'Alpaca'}", bt)
 
 
 def _backtest_trend(bt, settings):

@@ -7,6 +7,8 @@ Three strategies for trading SPY. Pick one with `--strategy`:
 | `rsi` (default) | Daily, holds for days | Buys a short dip, but only when the long-term trend is up |
 | `vwap` | Intraday, flat by the close | Fades stretches away from VWAP on 1-minute bars |
 | `trend` (backtest only) | Daily, holds for months | Owns SPY while it is above its 200-day average, else holds cash |
+| `breakout` (backtest only) | Daily, holds for weeks | Buys a new 50-day high, sells a new 20-day low |
+| `rotation` (backtest only) | Monthly | Holds the 2 of a list of ETFs (or coins) that rose most over 6 months |
 
 Uses practice money (Alpaca paper trading) by default.
 
@@ -35,6 +37,33 @@ A stop-loss is not a guaranteed price. If SPY opens below the stop, the loss is 
 | Trade size | 98% of the account |
 
 Change these in the `[trend]` section of `config.toml`. This strategy cannot trade live yet.
+
+## Rules: breakout
+
+| Step | Rule |
+|---|---|
+| Buy | SPY closes above the highest high of the previous 50 days; buy at the next open |
+| Sell | SPY closes below the lowest low of the previous 20 days; sell at the next open |
+| Stop-loss | None. The 20-day low rises with price, so it acts as a trailing stop |
+| Trade size | 98% of the account |
+
+Change these in the `[breakout]` section of `config.toml`. This strategy cannot trade live yet.
+
+## Rules: rotation
+
+| Step | Rule |
+|---|---|
+| Pick | At each month's last close, rank the `[rotation]` symbols by their return over the last 126 trading days (about 6 months) |
+| Hold | The top 2, each with half the account, from the next open |
+| Cash | A symbol whose 6-month return is below zero is not held; its half stays in cash |
+| Switch | Sell a symbol only when it drops out of the top 2; keep the ones that stay |
+| Compare with | Buying and holding SPY |
+
+The default list is SPY, QQQ (big tech), IWM (small companies), EFA (developed markets
+outside the US), EEM (emerging markets), TLT (long US Treasury bonds) and GLD (gold).
+Crypto pairs can go in the list too. Prices are lined up on the days every symbol has
+a price, so a mix of stocks and crypto uses stock-market days. This strategy cannot
+trade live yet.
 
 ## Rules: vwap
 
@@ -134,7 +163,7 @@ Prices are adjusted for dividends. Taxes and interest on cash are left out.
 .venv/bin/algo-trading compare --start 2000-01-01 --test-start 2020-01-01 --slippage-bps 2
 ```
 
-This backtests every daily strategy (rsi and trend) on the same prices and costs,
+This backtests every daily strategy (rsi, trend and breakout) on the same prices and costs,
 next to buy-and-hold, and splits the run in two:
 
 - **Tuning years:** change settings while looking at these.
@@ -144,6 +173,15 @@ next to buy-and-hold, and splits the run in two:
 
 Each period starts with fresh cash. `--strategies trend` picks some, and `--out results`
 saves `comparison.csv`. vwap needs minute prices, so it is not included yet.
+
+Rotation trades a list of symbols rather than one, so it gets its own report, against
+buying and holding SPY. Ask for it by name:
+
+```sh
+.venv/bin/python scripts/download_data.py --symbols SPY,QQQ,IWM,EFA,EEM,TLT,GLD
+.venv/bin/algo-trading compare --csv-dir data --strategies rsi,trend,breakout,rotation
+.venv/bin/algo-trading backtest --strategy rotation --csv-dir data --out results-rotation
+```
 
 To compare several stocks, ETFs or crypto pairs at once, download them and point at the folder:
 

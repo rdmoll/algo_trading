@@ -12,8 +12,10 @@ from datetime import date, timedelta
 import pandas as pd
 
 from .backtest import BacktestResult, run_backtest
+from .breakout import run_breakout_backtest
 from .config import BacktestConfig, Settings
 from .data import is_crypto
+from .rotation import align, run_rotation_backtest
 from .trend import run_trend_backtest
 
 
@@ -27,8 +29,13 @@ def _trend(bars, settings, bt, start):
                               is_crypto(settings.strategy.symbol))
 
 
-# Daily strategies to compare. Each takes (bars, settings, backtest config, start date).
-DAILY = {"rsi": _rsi, "trend": _trend}
+def _breakout(bars, settings, bt, start):
+    return run_breakout_backtest(bars, settings.breakout, bt.cash, bt.slippage_bps, start,
+                                 is_crypto(settings.strategy.symbol))
+
+
+# Daily strategies that trade one symbol. Each takes (bars, settings, backtest config, start).
+DAILY = {"rsi": _rsi, "trend": _trend, "breakout": _breakout}
 
 COLUMNS = ["period", "first_day", "last_day", "name", "total_return", "cagr",
            "max_drawdown", "sharpe", "trades", "win_rate", "time_in_market"]
@@ -36,7 +43,9 @@ COLUMNS = ["period", "first_day", "last_day", "name", "total_return", "cagr",
 
 def warmup_days(settings: Settings) -> int:
     """Daily bars needed before the first trade, for the longest average."""
-    return max(settings.strategy.trend_days, settings.trend.trend_days)
+    return max(settings.strategy.trend_days, settings.trend.trend_days,
+               settings.breakout.entry_days, settings.breakout.exit_days,
+               settings.rotation.lookback_days) + 1
 
 
 def split_dates(bars: pd.DataFrame, bt: BacktestConfig):
@@ -70,14 +79,32 @@ def compare(bars: pd.DataFrame, settings: Settings, bt: BacktestConfig,
     unknown = [n for n in names if n not in DAILY]
     if unknown:
         raise ValueError(f"Unknown strategy: {', '.join(unknown)}; choose from {', '.join(DAILY)}")
-    rows = []
-    for period, first, last in split_dates(bars, bt):
+
+    def run(first, last):
         window = bars[bars.index <= last]
-        hold = None
-        for name in names:
-            result = DAILY[name](window, settings, bt, first)
+        return [(name, DAILY[name](window, settings, bt, first)) for name in names]
+    return _table(bars.index, bt, run)
+
+
+def compare_rotation(prices: dict, settings: Settings, bt: BacktestConfig) -> pd.DataFrame:
+    """The same periods and rows for momentum rotation across settings.rotation.symbols."""
+    _, closes = align(prices)
+
+    def run(first, last):
+        window = {s: b[b.index <= last] for s, b in prices.items()}
+        return [("rotation", run_rotation_backtest(window, settings.rotation, bt.cash,
+                                                   bt.slippage_bps, first))]
+    return _table(closes.index, bt, run)
+
+
+def _table(index, bt, run) -> pd.DataFrame:
+    """run(first day, last day) gives [(name, result)]; buy & hold comes from the first."""
+    rows = []
+    for period, first, last in split_dates(pd.DataFrame(index=index), bt):
+        results = run(first, last)
+        for name, result in results:
             rows.append(_row(period, name, result.stats["strategy"], result))
-            hold = hold or result
+        hold = results[0][1]
         rows.append(_row(period, "buy & hold", hold.stats["buy_and_hold"], hold)
                     | {"trades": 1, "win_rate": float("nan"), "time_in_market": 1.0})
     return pd.DataFrame(rows, columns=COLUMNS)
@@ -102,8 +129,8 @@ def format_summary(tables: dict) -> str:
     return "\n".join(lines)
 
 
-def format_comparison(table: pd.DataFrame, symbol: str) -> str:
-    lines = [f"{symbol}: every daily strategy, same prices and costs"]
+def format_comparison(table: pd.DataFrame, title: str) -> str:
+    lines = [title]
     for period, group in table.groupby("period", sort=False):
         first, last = group.first_day.iloc[0], group.last_day.iloc[0]
         lines += ["", f"{TITLES[period]}: {first:%Y-%m-%d} to {last:%Y-%m-%d}",
