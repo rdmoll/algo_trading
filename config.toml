@@ -5,6 +5,8 @@
 # Settings for the rsi strategy. The symbol is used by both strategies.
 # Stock or ETF to trade. Sell any shares of the old symbol before changing this:
 # the bot only manages the symbol named here.
+# Crypto pairs are written like "BTC/USD". They can be backtested with rsi and
+# trend (fractions of a coin allowed), but not traded yet.
 symbol = "SPY"
 
 # Buy when price closes above its trend_days average and RSI is below rsi_entry.

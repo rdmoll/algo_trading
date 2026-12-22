@@ -6,12 +6,14 @@ from dataclasses import fields, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import pandas as pd
 from dotenv import find_dotenv, load_dotenv
 
 from .backtest import format_report, run_backtest
-from .compare import DAILY, compare, format_comparison, warmup_days
+from .compare import DAILY, compare, format_comparison, format_summary, warmup_days
 from .config import AlpacaConfig, BacktestConfig, load_settings
-from .data import load_alpaca, load_alpaca_minutes, load_csv, load_minute_csv
+from .data import (file_name, is_crypto, load_alpaca, load_alpaca_crypto,
+                   load_alpaca_minutes, load_csv, load_minute_csv)
 
 STRATEGIES = {
     "rsi": "daily: buy a short dip in an uptrend (2-day RSI), hold for days",
@@ -43,7 +45,11 @@ def main(argv=None):
     cmp.add_argument("--config", default="config.toml", help="settings file")
     cmp.add_argument("--strategies", default=",".join(DAILY),
                      help=f"comma-separated, from: {', '.join(DAILY)} (default: all)")
-    cmp.add_argument("--csv", help="daily price file")
+    cmp.add_argument("--symbols", help="comma-separated, like SPY,AAPL,BTC/USD "
+                     "(default: the symbol in the settings file)")
+    cmp.add_argument("--csv", help="daily price file, for one symbol")
+    cmp.add_argument("--csv-dir", help="with --symbols: read each symbol's prices from "
+                     "this folder (spy.csv, btc-usd.csv); otherwise download from Alpaca")
     cmp.add_argument("--start", help="first possible trade date")
     cmp.add_argument("--end", help="last date")
     cmp.add_argument("--test-start", help="first day of the test years")
@@ -60,7 +66,8 @@ def main(argv=None):
         if args.command == "compare":
             given = {f.name: getattr(args, f.name, None) for f in fields(BacktestConfig)}
             bt_cfg = replace(settings.backtest, **{k: v for k, v in given.items() if v is not None})
-            _compare(bt_cfg, settings, [n.strip() for n in args.strategies.split(",") if n.strip()])
+            _compare(bt_cfg, settings, _names(args.strategies), _names(args.symbols or ""),
+                     args.csv_dir)
         elif args.command == "backtest":
             given = {f.name: getattr(args, f.name, None) for f in fields(BacktestConfig)}
             if args.strategy == "vwap":
@@ -75,6 +82,8 @@ def main(argv=None):
         else:
             if args.strategy == "trend":
                 raise ValueError("The trend strategy can only be backtested for now")
+            if is_crypto(settings.strategy.symbol):
+                raise ValueError("Crypto can only be backtested for now")
             from .trader import make_clients
             alpaca = AlpacaConfig.from_env()
             logging.info("Account type: %s, strategy: %s",
@@ -92,6 +101,10 @@ def main(argv=None):
     return 0
 
 
+def _names(text):
+    return [n.strip() for n in text.split(",") if n.strip()]
+
+
 def _dates(bt):
     start = datetime.fromisoformat(bt.start)
     end = datetime.fromisoformat(bt.end) if bt.end else None
@@ -103,6 +116,11 @@ def _daily_bars(bt, symbol, trend_days):
     start, end = _dates(bt)
     if bt.csv:
         bars = load_csv(bt.csv)
+    elif is_crypto(symbol):
+        warmup = timedelta(days=trend_days * 2)
+        bars = load_alpaca_crypto(symbol, (start - warmup).replace(tzinfo=timezone.utc),
+                                  (end + timedelta(days=1)).replace(tzinfo=timezone.utc)
+                                  if end else None)
     else:
         from .trader import make_clients
         _, data = make_clients(AlpacaConfig.from_env())
@@ -114,16 +132,25 @@ def _daily_bars(bt, symbol, trend_days):
     return bars, start
 
 
-def _compare(bt, settings, names):
-    symbol = settings.strategy.symbol
-    bars, _ = _daily_bars(bt, symbol, warmup_days(settings))
-    table = compare(bars, settings, bt, names)
-    print(format_comparison(table, symbol))
-    print(f"\nPrices from {bt.csv or 'Alpaca'}; costs {bt.slippage_bps:g} bps per fill. "
-          "vwap needs minute prices: use `backtest --strategy vwap`.")
+def _compare(bt, settings, names, symbols, csv_dir):
+    if symbols and bt.csv and not csv_dir:
+        logging.info("With --symbols, prices come from Alpaca; use --csv-dir for files")
+    tables = {}
+    for symbol in symbols or [settings.strategy.symbol]:
+        one = settings._replace(strategy=replace(settings.strategy, symbol=symbol))
+        symbol = one.strategy.symbol
+        csv = str(Path(csv_dir) / file_name(symbol)) if csv_dir else "" if symbols else bt.csv
+        bars, _ = _daily_bars(replace(bt, csv=csv), symbol, warmup_days(one))
+        tables[symbol] = compare(bars, one, bt, names)
+        print(format_comparison(tables[symbol], symbol), end="\n\n")
+    if len(tables) > 1:
+        print(format_summary(tables), end="\n\n")
+    print(f"Costs: {bt.slippage_bps:g} bps per fill. Crypto Sharpe ratios count 365 days a "
+          "year, stocks 252. vwap needs minute prices: use `backtest --strategy vwap`.")
     if bt.out:
         out = Path(bt.out)
         out.mkdir(parents=True, exist_ok=True)
+        table = pd.concat(tables, names=["symbol"]).reset_index(level=0)
         table.to_csv(out / "comparison.csv", index=False)
         print(f"Saved details to {out}/comparison.csv")
 
@@ -132,19 +159,21 @@ def _backtest_trend(bt, settings):
     from .trend import run_trend_backtest
     symbol, cfg = settings.strategy.symbol, settings.trend
     bars, start = _daily_bars(bt, symbol, cfg.trend_days)
-    result = run_trend_backtest(bars, cfg, bt.cash, bt.slippage_bps, start)
+    result = run_trend_backtest(bars, cfg, bt.cash, bt.slippage_bps, start, is_crypto(symbol))
     _report(result, f"{symbol} trend strategy, prices from {bt.csv or 'Alpaca'}", bt)
 
 
 def _backtest(bt, cfg):
     bars, start = _daily_bars(bt, cfg.symbol, cfg.trend_days)
-    result = run_backtest(bars, cfg, bt.cash, bt.slippage_bps, start)
+    result = run_backtest(bars, cfg, bt.cash, bt.slippage_bps, start, is_crypto(cfg.symbol))
     _report(result, f"{cfg.symbol} rsi strategy, prices from {bt.csv or 'Alpaca'}", bt)
 
 
 def _backtest_vwap(bt, settings):
     from .vwap_backtest import run_vwap_backtest
     symbol = settings.strategy.symbol
+    if is_crypto(symbol):
+        raise ValueError("vwap is built around the stock market's hours; it can't test crypto")
     start, end = _dates(bt)
     stop = end + timedelta(days=1) if end else None
     if bt.minute_csv:

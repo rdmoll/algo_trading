@@ -13,15 +13,18 @@ import pandas as pd
 
 from .backtest import BacktestResult, run_backtest
 from .config import BacktestConfig, Settings
+from .data import is_crypto
 from .trend import run_trend_backtest
 
 
 def _rsi(bars, settings, bt, start):
-    return run_backtest(bars, settings.strategy, bt.cash, bt.slippage_bps, start)
+    return run_backtest(bars, settings.strategy, bt.cash, bt.slippage_bps, start,
+                        is_crypto(settings.strategy.symbol))
 
 
 def _trend(bars, settings, bt, start):
-    return run_trend_backtest(bars, settings.trend, bt.cash, bt.slippage_bps, start)
+    return run_trend_backtest(bars, settings.trend, bt.cash, bt.slippage_bps, start,
+                              is_crypto(settings.strategy.symbol))
 
 
 # Daily strategies to compare. Each takes (bars, settings, backtest config, start date).
@@ -82,6 +85,21 @@ def compare(bars: pd.DataFrame, settings: Settings, bt: BacktestConfig,
 
 TITLES = {"all": "Whole run", "tuning": "Tuning years (adjust settings using these)",
           "test": "Test years (held back: check, don't tune)"}
+
+
+def format_summary(tables: dict) -> str:
+    """Test-year Sharpe ratios: one row per symbol, one column per strategy."""
+    test = pd.concat(tables, names=["symbol"]).reset_index(level=0)
+    test = test[test.period == "test"]
+    grid = test.pivot(index="symbol", columns="name", values="sharpe")
+    names = [n for n in test.name.unique()]
+    grid = grid.loc[list(tables), names]
+    width = max(10, *(len(s) + 2 for s in grid.index))
+    lines = ["Sharpe ratio in the test years (higher is better; compare each row "
+             "with buy & hold)", f"{'':{width}}" + "".join(f"{n:>12}" for n in names)]
+    for symbol, row in grid.iterrows():
+        lines.append(f"{symbol:{width}}" + "".join(f"{v:>12.2f}" for v in row))
+    return "\n".join(lines)
 
 
 def format_comparison(table: pd.DataFrame, symbol: str) -> str:
