@@ -39,7 +39,7 @@ def test_periods_split_at_test_start():
 def test_each_period_matches_a_plain_backtest():
     b = prices()
     table = compare(b, SETTINGS, BT)
-    assert len(table) == 9 and set(table.period) == {"all", "tuning", "test"}
+    assert len(table) == 12 and set(table.period) == {"all", "tuning", "test"}
     tuning = run_backtest(b[b.index <= "2022-05-31"], SETTINGS.strategy, BT.cash, 1.0,
                           "2020-03-02")
     row = table[(table.period == "tuning") & (table.name == "rsi")].iloc[0]

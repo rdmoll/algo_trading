@@ -37,6 +37,27 @@ def _curve_stats(curve: pd.Series) -> dict:
     }
 
 
+TRADE_COLUMNS = ["entry_date", "exit_date", "qty", "entry_price", "exit_price", "pnl",
+                 "return", "reason"]
+
+
+def summarize(equity: pd.Series, benchmark: pd.Series, trades: list, held_days: int,
+              stopped_out: int = 0, columns=TRADE_COLUMNS) -> BacktestResult:
+    """Package a daily backtest: the equity curve, a trade table and the usual stats."""
+    table = pd.DataFrame(trades, columns=columns)
+    wins, losses = table.loc[table.pnl > 0, "pnl"].sum(), -table.loc[table.pnl < 0, "pnl"].sum()
+    stats = {
+        "strategy": _curve_stats(equity),
+        "buy_and_hold": _curve_stats(benchmark),
+        "trades": len(table),
+        "win_rate": float((table.pnl > 0).mean()) if len(table) else 0.0,
+        "profit_factor": float(wins / losses) if losses else float("inf") if wins else 0.0,
+        "stopped_out": stopped_out,
+        "time_in_market": held_days / (len(equity) - 1),
+    }
+    return BacktestResult(equity, table, benchmark, stats)
+
+
 def run_backtest(bars: pd.DataFrame, cfg: StrategyConfig, cash: float = 100_000.0,
                  slippage_bps: float = 2.0, start=None, fractional: bool = False) -> BacktestResult:
     """slippage_bps makes each fill worse: 2 = 0.02%. `start` is the first trade date.

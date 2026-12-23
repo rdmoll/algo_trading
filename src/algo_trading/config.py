@@ -48,6 +48,46 @@ class TrendConfig:
             raise ValueError("max_position_pct must be above 0 and at most 1")
 
 
+@dataclass(frozen=True)
+class BreakoutConfig:
+    """Buy a close above the last entry_days' high; sell a close below the last exit_days' low."""
+    entry_days: int = 50
+    exit_days: int = 20
+    max_position_pct: float = 0.98  # the rest stays in cash to allow for price gaps
+
+    def __post_init__(self):
+        if min(self.entry_days, self.exit_days) < 1:
+            raise ValueError("entry_days and exit_days must be at least 1")
+        if not 0 < self.max_position_pct <= 1:
+            raise ValueError("max_position_pct must be above 0 and at most 1")
+
+
+@dataclass(frozen=True)
+class RotationConfig:
+    """Each month, hold the `hold` symbols that rose the most over lookback_days."""
+    symbols: tuple = ("SPY", "QQQ", "IWM", "EFA", "EEM", "TLT", "GLD")
+    lookback_days: int = 126        # about 6 months of trading days
+    hold: int = 2
+    absolute: bool = True           # only hold symbols that rose; else keep that share in cash
+    benchmark: str = "SPY"          # compare with buying and holding this; must be in symbols
+    max_position_pct: float = 0.98  # share of the account invested when every slot is full
+
+    def __post_init__(self):
+        symbols = tuple(str(s).strip().upper() for s in self.symbols)
+        if not symbols or not all(symbols) or len(set(symbols)) != len(symbols):
+            raise ValueError("symbols must be a list of different, non-empty symbols")
+        object.__setattr__(self, "symbols", symbols)
+        object.__setattr__(self, "benchmark", self.benchmark.strip().upper())
+        if self.benchmark not in symbols:
+            raise ValueError("benchmark must be one of the symbols")
+        if self.lookback_days < 1:
+            raise ValueError("lookback_days must be at least 1")
+        if not 1 <= self.hold <= len(symbols):
+            raise ValueError("hold must be at least 1 and at most the number of symbols")
+        if not 0 < self.max_position_pct <= 1:
+            raise ValueError("max_position_pct must be above 0 and at most 1")
+
+
 def _clock(value: str, name: str) -> time:
     try:
         return time.fromisoformat(value)
@@ -148,6 +188,10 @@ def _section(cls, name, table):
             value = value.isoformat()
         if want is str and type(value) is time:  # TOML time without quotes
             value = value.strftime("%H:%M")
+        if want is tuple and type(value) is list:
+            if not all(type(v) is str for v in value):
+                raise ValueError(f"[{name}] {key} must be a list of text, like [\"SPY\"]")
+            value = tuple(value)
         if type(value) is not want:
             raise ValueError(f"[{name}] {key} must be {want.__name__}, not {value!r}")
         values[key] = value
@@ -159,6 +203,8 @@ class Settings(NamedTuple):
     backtest: BacktestConfig
     vwap: VwapConfig
     trend: TrendConfig
+    breakout: BreakoutConfig = BreakoutConfig()
+    rotation: RotationConfig = RotationConfig()
 
 
 def load_settings(path="config.toml") -> Settings:
@@ -168,13 +214,16 @@ def load_settings(path="config.toml") -> Settings:
         raise ValueError(f"Settings file not found: {path} (use --config to choose one)")
     try:
         raw = tomllib.loads(path.read_text(encoding="utf-8"))
-        unknown = sorted(set(raw) - {"strategy", "backtest", "vwap", "trend"})
+        unknown = sorted(set(raw) - {"strategy", "backtest", "vwap", "trend", "breakout",
+                                     "rotation"})
         if unknown:
             raise ValueError(f"Unknown section or setting: {', '.join(unknown)}")
         return Settings(_section(StrategyConfig, "strategy", raw.get("strategy", {})),
                         _section(BacktestConfig, "backtest", raw.get("backtest", {})),
                         _section(VwapConfig, "vwap", raw.get("vwap", {})),
-                        _section(TrendConfig, "trend", raw.get("trend", {})))
+                        _section(TrendConfig, "trend", raw.get("trend", {})),
+                        _section(BreakoutConfig, "breakout", raw.get("breakout", {})),
+                        _section(RotationConfig, "rotation", raw.get("rotation", {})))
     except ValueError as e:
         raise ValueError(f"{path}: {e}") from None
 

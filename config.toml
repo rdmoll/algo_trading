@@ -74,3 +74,23 @@ feed = "iex"
 # Own the symbol while it closes above its trend_days average, else hold cash.
 trend_days = 200
 max_position_pct = 0.98   # the rest stays in cash to allow for price gaps
+
+[breakout]
+# Settings for the breakout strategy (--strategy breakout). Backtest only for now.
+# Buy when the close beats the highest high of the previous entry_days days.
+# Sell when the close falls below the lowest low of the previous exit_days days.
+entry_days = 50
+exit_days = 20
+max_position_pct = 0.98   # the rest stays in cash to allow for price gaps
+
+[rotation]
+# Settings for momentum rotation (--strategy rotation). Backtest only for now.
+# At each month's last close, rank these by their return over lookback_days and hold
+# the top `hold` in equal shares from the next open. Crypto pairs like "BTC/USD" work
+# too; a mix of stocks and crypto is lined up on stock-market days.
+symbols = ["SPY", "QQQ", "IWM", "EFA", "EEM", "TLT", "GLD"]
+lookback_days = 126       # about 6 months of trading days
+hold = 2
+absolute = true           # only hold symbols that rose; otherwise keep that share in cash
+benchmark = "SPY"         # compare with buying and holding this; must be in symbols
+max_position_pct = 0.98   # share of the account invested when every slot is full

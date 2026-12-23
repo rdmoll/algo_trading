@@ -63,7 +63,7 @@ def test_compare_several_symbols_from_a_folder(tmp_path, capsys):
     text = capsys.readouterr().out
     assert "BTC/USD: every daily strategy" in text and "Sharpe ratio in the test years" in text
     saved = pd.read_csv(out / "comparison.csv")
-    assert set(saved.symbol) == {"SPY", "BTC/USD"} and len(saved) == 18
+    assert set(saved.symbol) == {"SPY", "BTC/USD"} and len(saved) == 24
 
 
 def test_crypto_cannot_trade_or_run_vwap(tmp_path):
