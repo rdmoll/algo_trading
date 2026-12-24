@@ -207,7 +207,7 @@ def _backtest_rotation(bt, settings, csv_dir):
 def _backtest_breakout(bt, settings):
     from .breakout import run_breakout_backtest
     symbol, cfg = settings.strategy.symbol, settings.breakout
-    bars, start = _daily_bars(bt, symbol, max(cfg.entry_days, cfg.exit_days) + 1)
+    bars, start = _daily_bars(bt, symbol, max(cfg.entry_days, cfg.exit_days, cfg.trend_days) + 1)
     result = run_breakout_backtest(bars, cfg, bt.cash, bt.slippage_bps, start, is_crypto(symbol))
     _report(result, f"{symbol} breakout strategy, prices from {bt.csv or 'Alpaca'}", bt)
 

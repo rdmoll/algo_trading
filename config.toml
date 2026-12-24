@@ -81,6 +81,8 @@ max_position_pct = 0.98   # the rest stays in cash to allow for price gaps
 # Sell when the close falls below the lowest low of the previous exit_days days.
 entry_days = 50
 exit_days = 20
+# Only buy while the close is above its trend_days average. 0 = no filter.
+trend_days = 0
 max_position_pct = 0.98   # the rest stays in cash to allow for price gaps
 
 [rotation]

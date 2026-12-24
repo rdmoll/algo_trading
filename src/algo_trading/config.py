@@ -53,11 +53,14 @@ class BreakoutConfig:
     """Buy a close above the last entry_days' high; sell a close below the last exit_days' low."""
     entry_days: int = 50
     exit_days: int = 20
+    trend_days: int = 0             # only buy above this average; 0 = no filter
     max_position_pct: float = 0.98  # the rest stays in cash to allow for price gaps
 
     def __post_init__(self):
         if min(self.entry_days, self.exit_days) < 1:
             raise ValueError("entry_days and exit_days must be at least 1")
+        if self.trend_days < 0:
+            raise ValueError("trend_days must be at least 0")
         if not 0 < self.max_position_pct <= 1:
             raise ValueError("max_position_pct must be above 0 and at most 1")
 

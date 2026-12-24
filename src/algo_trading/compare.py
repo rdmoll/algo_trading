@@ -45,6 +45,7 @@ def warmup_days(settings: Settings) -> int:
     """Daily bars needed before the first trade, for the longest average."""
     return max(settings.strategy.trend_days, settings.trend.trend_days,
                settings.breakout.entry_days, settings.breakout.exit_days,
+               settings.breakout.trend_days,
                settings.rotation.lookback_days) + 1
 
 

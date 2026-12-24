@@ -47,7 +47,9 @@ Change these in the `[trend]` section of `config.toml`. This strategy cannot tra
 | Stop-loss | None. The 20-day low rises with price, so it acts as a trailing stop |
 | Trade size | 98% of the account |
 
-Change these in the `[breakout]` section of `config.toml`. This strategy cannot trade live yet.
+Change these in the `[breakout]` section of `config.toml`. Set `trend_days = 200` to buy
+only while the close is above its 200-day average; exits are unchanged. This strategy
+cannot trade live yet.
 
 ## Rules: rotation
 
