@@ -149,3 +149,14 @@ def test_shipped_file_lists_every_setting():
     raw = tomllib.loads((Path(__file__).parent.parent / "config.toml").read_text())
     assert set(raw["breakout"]) == set(asdict(BreakoutConfig()))
     assert set(raw["rotation"]) == set(asdict(RotationConfig()))
+
+
+def test_trend_filter_blocks_breakouts_below_the_average():
+    # A long fall, then a small 3-day high that is still far below the 5-day average.
+    pairs = [(20, 20)] * 3 + [(c, c) for c in (19, 18, 17, 10, 10, 10, 11, 12)] + [(12, 12)]
+    b = bars(pairs)
+    assert len(run_breakout_backtest(b, BO, slippage_bps=0).trades) == 1
+    filtered = BreakoutConfig(entry_days=3, exit_days=2, trend_days=8, max_position_pct=1.0)
+    assert run_breakout_backtest(b, filtered, slippage_bps=0).trades.empty
+    with pytest.raises(ValueError):
+        BreakoutConfig(trend_days=-1)
