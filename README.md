@@ -1,13 +1,13 @@
-# SPY trading bot
+# SPY and crypto trading bot
 
-Three strategies for trading SPY. Pick one with `--strategy`:
+Strategies for trading SPY, and breakout for crypto pairs. Pick one with `--strategy`:
 
 | Strategy | Style | Summary |
 |---|---|---|
 | `rsi` (default) | Daily, holds for days | Buys a short dip, but only when the long-term trend is up |
 | `vwap` | Intraday, flat by the close | Fades stretches away from VWAP on 1-minute bars |
 | `trend` (backtest only) | Daily, holds for months | Owns SPY while it is above its 200-day average, else holds cash |
-| `breakout` (backtest only) | Daily, holds for weeks | Buys a new 50-day high, sells a new 20-day low |
+| `breakout` (trades crypto) | Daily, holds for weeks | Buys a new 50-day high, sells a new 20-day low |
 | `rotation` (backtest only) | Monthly | Holds the 2 of a list of ETFs (or coins) that rose most over 6 months |
 
 Uses practice money (Alpaca paper trading) by default.
@@ -48,8 +48,8 @@ Change these in the `[trend]` section of `config.toml`. This strategy cannot tra
 | Trade size | 98% of the account |
 
 Change these in the `[breakout]` section of `config.toml`. Set `trend_days = 200` to buy
-only while the close is above its 200-day average; exits are unchanged. This strategy
-cannot trade live yet.
+only while the close is above its 200-day average; exits are unchanged. It trades
+crypto pairs live (see Crypto breakout bots below); for stocks it is backtest only.
 
 ## Rules: rotation
 
@@ -198,7 +198,7 @@ Each symbol gets its own report, then one table of test-year Sharpe ratios. With
 ### Crypto
 
 Write crypto pairs as Alpaca does, like `BTC/USD`. rsi and trend can backtest them;
-vwap cannot, and nothing can trade them yet. A few differences from stocks:
+vwap cannot. Only breakout can trade them (see Crypto breakout bots). A few differences from stocks:
 
 - Crypto trades every day, so its days run midnight to midnight UTC, and Sharpe ratios
   count 365 days a year instead of 252.
@@ -247,6 +247,69 @@ refuses to start if the account holds SPY that it did not buy.
 
 Real money needs both `ALPACA_PAPER=false` and `CONFIRM_LIVE_TRADING=yes`.
 
+## Crypto breakout bots
+
+Each pair has its own bot, settings file, keys and Alpaca paper account:
+
+| Bot | Settings | Keys |
+|---|---|---|
+| btc | `config-btc.toml` | `.env.btc` |
+| eth | `config-eth.toml` | `.env.eth` |
+
+The settings files hold the frozen rules for the paper test: buy a close above the
+previous 50 days' high while above the 200-day average, sell a close below the previous
+20 days' low, and spend 98% of the cash. Changing them restarts the test.
+
+### Keys
+
+1. In Alpaca, open a new paper account for each bot and make an API key pair in it.
+2. `cp .env.btc.example .env.btc` and add the BTC account's keys. Same for eth.
+3. git ignores every `.env.*` file except the examples. This repo is public, so check
+   `git status` never lists a key file.
+
+### Run it on your computer
+
+```sh
+.venv/bin/algo-trading trade --strategy breakout --config config-btc.toml --env-file .env.btc --dry-run
+.venv/bin/algo-trading test-order --config config-btc.toml --env-file .env.btc --notional 20
+.venv/bin/algo-trading replay --config config-btc.toml --env-file .env.btc --start 2027-01-05
+```
+
+- **trade** checks once, then quits. Run it every day just after midnight UTC (7:10 PM
+  New York in winter). Days run midnight to midnight UTC and are built from Alpaca's
+  hourly bars, because Alpaca's own daily crypto bars have started at midnight US
+  Central time. `--dry-run` logs the day's levels and decision and sends nothing.
+- It buys at market with 98% of the cash, and sells everything at market. Each order's
+  ID holds the day, so a second run on the same day can't send it twice. An order still
+  waiting from an earlier run is left alone.
+- It refuses to start if the account holds anything else, or coins it did not buy, or
+  if crypto trading is off for the account.
+- **test-order** buys a few dollars of the pair and sells it straight away, to check the
+  order code before any signal fires. Paper accounts only, and only while the account
+  holds none of the pair.
+- **replay** runs the rules over the days since `--start` (the first paper day) and
+  lines each buy and sell they call for up with the paper account's fill that day. It
+  shows each fill's cost against that day's open, the price the backtest uses, and
+  lists any day that doesn't match. `--out folder` saves both tables.
+
+### Run it on AWS
+
+Each bot gets its own AWS stack, so it can't change the SPY bot. Its schedule runs every
+day at 00:10 UTC. With the schedule on, you get an email if a day passes with no
+finished run, as well as for failed runs.
+
+```sh
+cp infra/deploy-btc.env.example infra/deploy-btc.env   # then add your email
+infra/deploy.sh deploy btc    # create the btc bot, paused, in dry-run mode
+infra/deploy.sh keys btc      # copy the keys from .env.btc to AWS
+infra/deploy.sh run btc       # test one run now
+infra/deploy.sh logs btc      # watch it
+```
+
+Then set `SCHEDULE=ENABLED` in `infra/deploy-btc.env` and deploy again. Switch `MODE`
+to `paper` after the dry-run week. Do the same with `eth`. Each bot costs well under
+$1 a month, mostly for its key store.
+
 ## Docker
 
 ```sh
@@ -258,7 +321,8 @@ The image includes `config.toml`. Rebuild it after changing settings.
 
 ## AWS
 
-AWS starts the bot at 9:00 AM New York time on weekdays. It emails you if a run fails.
+AWS starts the SPY bot at 9:00 AM New York time on weekdays. It emails you if a run fails.
+The crypto bots have their own stacks; see Crypto breakout bots above.
 A new deployment starts **paused** and **sends no orders**.
 
 ### First time
@@ -285,7 +349,7 @@ Edit `infra/deploy.env`, commit any code changes, then run `infra/deploy.sh depl
 |---|---|
 | `MODE` | `dry-run` (no orders), `paper` (practice money), `live` (real money) |
 | `SCHEDULE` | `DISABLED` (paused), `ENABLED` (every weekday) |
-| `STRATEGY` | `rsi`, `vwap` |
+| `STRATEGY` | `rsi`, `vwap` (`breakout` in the crypto bots' files) |
 
 - **Pausing does not sell anything.** It also does not stop a run that has started.
   Any shares you own stay, along with their stop-loss.
@@ -302,6 +366,9 @@ aws cloudformation delete-stack --stack-name algo-trading-bot
 aws cloudformation wait stack-delete-complete --stack-name algo-trading-bot
 aws cloudformation delete-stack --stack-name algo-trading-images
 ```
+
+A crypto bot's stack is named after it, like `algo-trading-btc`. Delete the images
+stack only once every bot is gone.
 
 Add `--region` if your `AWS_REGION` is not your default.
 
@@ -332,6 +399,9 @@ not restarted, so act on alert emails. Alpaca holds each stop-loss between runs.
 | `vwap_trader.py` | Trades vwap live, minute by minute |
 | `data.py` | Loads daily and minute prices |
 | `config.py` | Reads `config.toml` and the Alpaca keys |
+| `breakout.py` | breakout rules and backtest |
+| `breakout_trader.py` | Trades breakout live for one crypto pair, once a day |
+| `replay.py` | Lines the breakout rules up with the paper account's fills |
 | `cli.py` | Runs the commands |
 
 The AWS files are in `infra`.

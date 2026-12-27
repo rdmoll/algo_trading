@@ -4,7 +4,7 @@ WORKDIR /app
 COPY requirements.lock ./
 RUN pip install --no-cache-dir --require-hashes -r requirements.lock
 COPY pyproject.toml ./
-COPY config.toml ./
+COPY config.toml config-*.toml ./
 COPY src ./src
 RUN pip install --no-cache-dir --no-deps . && pip check && useradd --create-home bot
 USER bot

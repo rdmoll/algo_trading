@@ -1,4 +1,4 @@
-"""Command line: `algo-trading backtest`, `compare` and `trade`."""
+"""Command line: `algo-trading backtest`, `compare`, `trade`, `test-order` and `replay`."""
 import argparse
 import logging
 import sys
@@ -20,10 +20,10 @@ STRATEGIES = {
     "rsi": "daily: buy a short dip in an uptrend (2-day RSI), hold for days",
     "vwap": "intraday: fade stretches away from VWAP on minute bars, flat by the close",
     "trend": "daily: own the symbol while above its long-term average (backtest only)",
-    "breakout": "daily: buy a new 50-day high, sell a new 20-day low (backtest only)",
+    "breakout": "daily: buy a new 50-day high, sell a new 20-day low (trades crypto only)",
     "rotation": "monthly: hold the ETFs or coins that rose most lately (backtest only)",
 }
-BACKTEST_ONLY = ("trend", "breakout", "rotation")
+BACKTEST_ONLY = ("trend", "rotation")
 
 
 def main(argv=None):
@@ -64,12 +64,36 @@ def main(argv=None):
     cmp.add_argument("--cash", type=float, help="starting money")
     cmp.add_argument("--slippage-bps", type=float, help="2 means 0.02%% per fill")
     cmp.add_argument("--out", help="folder for comparison.csv")
-    tr = sub.add_parser("trade", parents=[shared],
-                        help="rsi: check once and quit; vwap: trade until the close")
+    keys = argparse.ArgumentParser(add_help=False)
+    keys.add_argument("--env-file", help="read the Alpaca keys from this file instead of "
+                      ".env, like .env.btc")
+    tr = sub.add_parser("trade", parents=[shared, keys],
+                        help="rsi and breakout: check once and quit; vwap: trade until the close")
     tr.add_argument("--dry-run", action="store_true", help="log the plan but send no orders")
+    to = sub.add_parser("test-order", parents=[keys],
+                        help="breakout: buy a few dollars of the pair, then sell it, "
+                        "to check the order code (paper accounts only)")
+    to.add_argument("--config", default="config.toml", help="settings file")
+    to.add_argument("--notional", type=float, default=20.0, help="dollars to buy (default 20)")
+    rp = sub.add_parser("replay", parents=[keys],
+                        help="breakout: replay the rules over the paper days and line them "
+                        "up with the paper account's fills")
+    rp.add_argument("--config", default="config.toml", help="settings file")
+    rp.add_argument("--start", required=True, help="first paper-trading day, like 2027-01-05")
+    rp.add_argument("--out", help="folder for replay_days.csv and replay_trades.csv")
     args = parser.parse_args(argv)
     try:
+        if getattr(args, "env_file", None):
+            if not Path(args.env_file).is_file():
+                raise ValueError(f"No such file: {args.env_file}")
+            load_dotenv(args.env_file, override=True)
         settings = load_settings(args.config)
+        if args.command == "test-order":
+            _test_order(settings, args.notional)
+            return 0
+        if args.command == "replay":
+            _replay(settings, args.start, args.out)
+            return 0
         if args.command == "compare":
             given = {f.name: getattr(args, f.name, None) for f in fields(BacktestConfig)}
             bt_cfg = replace(settings.backtest, **{k: v for k, v in given.items() if v is not None})
@@ -95,25 +119,86 @@ def main(argv=None):
             else:
                 _backtest(bt_cfg, settings.strategy)
         else:
+            symbol = settings.strategy.symbol
             if args.strategy in BACKTEST_ONLY:
                 raise ValueError(f"The {args.strategy} strategy can only be backtested for now")
-            if is_crypto(settings.strategy.symbol):
-                raise ValueError("Crypto can only be backtested for now")
+            if args.strategy == "breakout" and not is_crypto(symbol):
+                raise ValueError("The breakout bot trades crypto pairs only, like BTC/USD")
+            if is_crypto(symbol) and args.strategy != "breakout":
+                raise ValueError(f"The {args.strategy} strategy can't trade crypto; "
+                                 "use --strategy breakout")
             from .trader import make_clients
             alpaca = AlpacaConfig.from_env()
-            logging.info("Account type: %s, strategy: %s",
-                         "PAPER" if alpaca.paper else "LIVE (real money)", args.strategy)
-            if args.strategy == "vwap":
+            logging.info("Account type: %s, strategy: %s, symbol: %s",
+                         "PAPER" if alpaca.paper else "LIVE (real money)", args.strategy, symbol)
+            if args.strategy == "breakout":
+                from .breakout_trader import BreakoutTrader
+                BreakoutTrader(make_clients(alpaca)[0], settings.breakout, symbol,
+                               dry_run=args.dry_run).run()
+            elif args.strategy == "vwap":
                 from .vwap_trader import VwapTrader
                 VwapTrader(*make_clients(alpaca), settings.vwap, settings.strategy.symbol,
                            dry_run=args.dry_run).run()
             else:
                 from .trader import Trader
                 Trader(*make_clients(alpaca), settings.strategy, dry_run=args.dry_run).run()
+            # AWS counts this line to notice a day with no run.
+            logging.info("Run finished")
     except Exception:
         logging.exception("Run failed")
         return 1
     return 0
+
+
+def _crypto_trader(settings, dry_run=False):
+    symbol = settings.strategy.symbol
+    if not is_crypto(symbol):
+        raise ValueError("Set a crypto pair like BTC/USD as `symbol` in the settings file")
+    from .breakout_trader import BreakoutTrader
+    from .trader import make_clients
+    alpaca = AlpacaConfig.from_env()
+    return BreakoutTrader(make_clients(alpaca)[0], settings.breakout, symbol,
+                          dry_run=dry_run), alpaca
+
+
+def _test_order(settings, notional):
+    trader, alpaca = _crypto_trader(settings)
+    logging.info("Test order: buy $%.2f of %s, then sell it", notional, trader.symbol)
+    trader.test_order(notional, alpaca.paper)
+    logging.info("Test order done")
+
+
+def _replay(settings, start, out):
+    from alpaca.common.enums import Sort
+    from alpaca.trading.enums import QueryOrderStatus
+    from alpaca.trading.requests import GetOrdersRequest
+
+    from .breakout_trader import plain
+    from .replay import decisions, fills_from_orders, format_replay, line_up
+    trader, _ = _crypto_trader(settings)
+    cfg, first = settings.breakout, pd.Timestamp(start)
+    warmup = timedelta(days=max(cfg.entry_days, cfg.exit_days, cfg.trend_days) + 30)
+    bars = load_alpaca_crypto(trader.symbol, (first - warmup).tz_localize(timezone.utc))
+    days = decisions(bars, cfg, first)
+    orders, after = [], first.tz_localize(timezone.utc) - timedelta(days=1)
+    while True:  # Alpaca returns at most 500 orders a call
+        batch = trader.trading.get_orders(GetOrdersRequest(
+            status=QueryOrderStatus.CLOSED, symbols=[trader.symbol], nested=False, limit=500,
+            after=after, direction=Sort.ASC))
+        orders += batch
+        if len(batch) < 500:
+            break
+        after = max(pd.Timestamp(o.submitted_at) for o in batch)
+    fills = fills_from_orders(orders, f"breakout-{plain(trader.symbol)}-")
+    table = line_up(days, bars, fills)
+    print(f"{trader.symbol} breakout replay from {first.date()}, prices from Alpaca")
+    print(format_replay(days, table))
+    if out:
+        folder = Path(out)
+        folder.mkdir(parents=True, exist_ok=True)
+        days.to_csv(folder / "replay_days.csv", index=False)
+        table.to_csv(folder / "replay_trades.csv", index=False)
+        print(f"\nSaved details to {folder}/")
 
 
 def _names(text):
