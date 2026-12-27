@@ -93,21 +93,37 @@ def load_alpaca_minutes(client, symbol: str, start: datetime, end: datetime | No
     return clean_minutes(df.xs(symbol, level="symbol"))
 
 
+def daily_from_hourly(hourly: pd.DataFrame, today: pd.Timestamp) -> pd.DataFrame:
+    """Join hourly crypto bars into days that run midnight to midnight UTC.
+
+    Alpaca's own daily crypto bars have started at midnight US Central time rather than
+    UTC, so a run just after midnight UTC could read a day that hasn't finished. Building
+    days from hourly bars fixes the boundary. Days from `today` on are dropped, since
+    they are not finished.
+    """
+    if hourly.empty:
+        return pd.DataFrame(columns=COLUMNS, index=pd.DatetimeIndex([]), dtype=float)
+    index = pd.DatetimeIndex(hourly.index)
+    index = index.tz_localize("UTC") if index.tz is None else index.tz_convert("UTC")
+    bars = hourly.set_axis(index.tz_localize(None))
+    days = bars.resample("1D").agg({"open": "first", "high": "max", "low": "min",
+                                    "close": "last", "volume": "sum"}).dropna()
+    return clean(days[days.index < today])
+
+
 def load_alpaca_crypto(symbol: str, start: datetime, end: datetime | None = None) -> pd.DataFrame:
     """Daily crypto bars from Alpaca. Days run midnight to midnight UTC. No keys needed."""
     from alpaca.data.historical import CryptoHistoricalDataClient
     from alpaca.data.requests import CryptoBarsRequest
     from alpaca.data.timeframe import TimeFrame
 
-    request = CryptoBarsRequest(symbol_or_symbols=symbol, timeframe=TimeFrame.Day,
+    request = CryptoBarsRequest(symbol_or_symbols=symbol, timeframe=TimeFrame.Hour,
                                 start=start, end=end)
     df = CryptoHistoricalDataClient().get_crypto_bars(request).df
     if df.empty:
         raise ValueError(f"Alpaca returned no prices for {symbol}")
-    df = df.xs(symbol, level="symbol")
-    df.index = df.index.tz_convert("UTC").normalize().tz_localize(None)
     today = pd.Timestamp(datetime.now(timezone.utc).date())
-    return clean(df[df.index < today])  # today's bar is not finished
+    return daily_from_hourly(df.xs(symbol, level="symbol"), today)  # today is not finished
 
 
 def load_alpaca(client, symbol: str, start: datetime, end: datetime | None = None) -> pd.DataFrame:

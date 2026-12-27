@@ -1,0 +1,19 @@
+# Settings for the BTC/USD breakout bot. Frozen for the whole paper test: changing a rule
+# or number here restarts the test's 3-month clock (see the paper trading checklist).
+# Alpaca keys do NOT go here. Locally they go in .env.btc; on AWS, run
+# "infra/deploy.sh keys btc".
+
+[strategy]
+# The pair this bot trades. Its Alpaca account must hold nothing else.
+symbol = "BTC/USD"
+
+[breakout]
+entry_days = 50           # buy a close above the highest high of the previous 50 days
+exit_days = 20            # sell a close below the lowest low of the previous 20 days
+trend_days = 200          # and only buy while the close is above its 200-day average
+max_position_pct = 0.98   # share of the account's cash to spend on a buy
+
+[backtest]
+start = "2018-10-01"      # Alpaca's crypto prices start a few years later
+csv = ""                  # "" = Alpaca prices; or a file from scripts/download_data.py
+slippage_bps = 25         # Alpaca's tier 1 crypto fee per fill

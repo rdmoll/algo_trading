@@ -1,4 +1,8 @@
+# Keys. .env.btc, .env.eth and the like stay out of git too.
 .env
+.env.*
+!.env.example
+!.env.*.example
 .venv/
 .lock-venv/
 __pycache__/
@@ -9,3 +13,4 @@ results/
 data/
 .DS_Store
 infra/deploy.env
+infra/deploy-*.env
