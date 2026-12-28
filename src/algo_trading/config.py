@@ -48,6 +48,30 @@ class TrendConfig:
             raise ValueError("max_position_pct must be above 0 and at most 1")
 
 
+@dataclass(frozen=True)
+class BreakoutConfig:
+    """Hourly crypto breakout. Every rule uses hourly closes."""
+    entry_hours: int = 72           # buy above the highest close of this many hours
+    exit_hours: int = 72            # sell below the lowest close of this many hours
+    trend_hours: int = 1000         # only buy above this average
+    vol_hours: int = 24             # hours used to measure volatility
+    stop_vols: float = 5.0          # stop distance, in typical hourly moves
+    risk_pct: float = 0.01          # share of the account to lose if stopped out
+    max_position_pct: float = 0.95  # most of the account to put in one trade
+
+    def __post_init__(self):
+        if min(self.entry_hours, self.exit_hours, self.trend_hours) < 1:
+            raise ValueError("entry_hours, exit_hours and trend_hours must be at least 1")
+        if self.vol_hours < 2:
+            raise ValueError("vol_hours must be at least 2")
+        if not (math.isfinite(self.stop_vols) and self.stop_vols > 0):
+            raise ValueError("stop_vols must be above 0")
+        if not 0 < self.risk_pct < 1:
+            raise ValueError("risk_pct must be between 0 and 1")
+        if not 0 < self.max_position_pct <= 1:
+            raise ValueError("max_position_pct must be above 0 and at most 1")
+
+
 def _clock(value: str, name: str) -> time:
     try:
         return time.fromisoformat(value)
@@ -107,6 +131,7 @@ class BacktestConfig:
     slippage_bps: float = 2.0  # cost per fill: 2 = 0.02%
     csv: str = ""              # daily prices for rsi and trend; "" = download from Alpaca
     minute_csv: str = ""       # minute prices for vwap; "" = download from Alpaca
+    hour_csv: str = ""         # hourly prices for breakout; "" = download from Alpaca
     out: str = ""              # "" = don't save files
 
     def __post_init__(self):
@@ -153,6 +178,7 @@ class Settings(NamedTuple):
     backtest: BacktestConfig
     vwap: VwapConfig
     trend: TrendConfig
+    breakout: BreakoutConfig
 
 
 def load_settings(path="config.toml") -> Settings:
@@ -162,13 +188,14 @@ def load_settings(path="config.toml") -> Settings:
         raise ValueError(f"Settings file not found: {path} (use --config to choose one)")
     try:
         raw = tomllib.loads(path.read_text(encoding="utf-8"))
-        unknown = sorted(set(raw) - {"strategy", "backtest", "vwap", "trend"})
+        unknown = sorted(set(raw) - {"strategy", "backtest", "vwap", "trend", "breakout"})
         if unknown:
             raise ValueError(f"Unknown section or setting: {', '.join(unknown)}")
         return Settings(_section(StrategyConfig, "strategy", raw.get("strategy", {})),
                         _section(BacktestConfig, "backtest", raw.get("backtest", {})),
                         _section(VwapConfig, "vwap", raw.get("vwap", {})),
-                        _section(TrendConfig, "trend", raw.get("trend", {})))
+                        _section(TrendConfig, "trend", raw.get("trend", {})),
+                        _section(BreakoutConfig, "breakout", raw.get("breakout", {})))
     except ValueError as e:
         raise ValueError(f"{path}: {e}") from None
 

@@ -32,6 +32,7 @@ slippage_bps = 0.5        # cost per buy or sell; 2 = 0.02%
 # The files' prices must be for the symbol above.
 csv = "data/spy.csv"      # daily prices, for the rsi strategy
 minute_csv = ""           # minute prices, for the vwap strategy
+hour_csv = ""             # hourly prices, for the breakout strategy
 
 out = ""                  # folder for trades.csv and equity.csv; "" = don't save
 
@@ -67,3 +68,14 @@ feed = "iex"
 # Own the symbol while it closes above its trend_days average, else hold cash.
 trend_days = 200
 max_position_pct = 0.98   # the rest stays in cash to allow for price gaps
+
+[breakout]
+# Settings for the breakout strategy (--strategy breakout). Backtest only, for crypto:
+# use btc.toml. Every rule uses hourly closing prices, day and night.
+entry_hours = 72          # buy above the highest close of this many hours
+exit_hours = 72           # sell below the lowest close of this many hours
+trend_hours = 1000        # only buy above this average
+vol_hours = 24            # hours used to measure volatility
+stop_vols = 5.0           # stop distance, in typical hourly moves (standard deviations)
+risk_pct = 0.01           # aim to lose about 1% of the account if the stop is hit
+max_position_pct = 0.95   # most of the account to put in one trade

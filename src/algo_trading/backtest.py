@@ -19,7 +19,7 @@ class BacktestResult:
     stats: dict
 
 
-def _curve_stats(curve: pd.Series) -> dict:
+def _curve_stats(curve: pd.Series, days_per_year: int = 252) -> dict:
     daily = curve.pct_change().dropna()
     years = (curve.index[-1] - curve.index[0]).days / 365.25
     growth = curve.iloc[-1] / curve.iloc[0]
@@ -28,7 +28,7 @@ def _curve_stats(curve: pd.Series) -> dict:
         "total_return": growth - 1,
         "cagr": growth ** (1 / years) - 1 if years > 0 else 0.0,
         "max_drawdown": (curve / curve.cummax() - 1).min(),
-        "sharpe": daily.mean() / std * 252 ** 0.5 if std > 0 else 0.0,
+        "sharpe": daily.mean() / std * days_per_year ** 0.5 if std > 0 else 0.0,
     }
 
 

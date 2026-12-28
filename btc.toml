@@ -1,0 +1,81 @@
+# Settings for the bot and the backtest.
+# Alpaca keys and the paper/live switch do NOT go here. They go in .env.
+
+[strategy]
+# Settings for the rsi strategy. The symbol is used by both strategies.
+# Stock or ETF to trade. Sell any shares of the old symbol before changing this:
+# the bot only manages the symbol named here.
+symbol = "BTC/USD"
+
+# Buy when price closes above its trend_days average and RSI is below rsi_entry.
+trend_days = 200
+rsi_days = 2
+rsi_entry = 10.0          # 0-100; higher means more trades
+
+# Sell when price closes above its exit_days average.
+exit_days = 5
+
+# Stop-loss distance. 0.03 = 3% below the close that triggered the buy.
+stop_pct = 0.03
+
+# Trade size. 0.01 = aim to lose about 1% of the account if the stop is hit.
+risk_pct = 0.01
+max_position_pct = 0.95   # most of the account to put in one trade
+
+[backtest]
+start = "2017-01-01"      # first possible trade date
+end = ""                  # last date; "" = newest price available
+cash = 10000000.0           # starting money
+slippage_bps = 10.0        # cost per buy or sell; 2 = 0.02%
+
+# Price files. "" = download prices from Alpaca (needs keys).
+# The files' prices must be for the symbol above.
+csv = "data/btc-alpaca.csv"      # daily prices, for the rsi strategy
+minute_csv = ""           # minute prices, for the vwap strategy
+hour_csv = "data/btc-hourly.csv"  # hourly prices, for the breakout strategy
+
+out = ""                  # folder for trades.csv and equity.csv; "" = don't save
+
+[vwap]
+# Settings for the vwap strategy (--strategy vwap). Intraday: every trade is closed
+# the same day. Times are New York time and refer to the start of a 1-minute bar.
+start_time = "10:00"      # no entries before this; VWAP is unsettled early on
+last_entry = "15:30"      # no entries after this
+flatten_time = "15:55"    # close any open trade at this minute
+
+# Enter when price closes beyond VWAP +/- band_sigma standard deviations.
+band_sigma = 2.0
+# Stop-loss at VWAP +/- stop_sigma, set when the signal fires. Must exceed band_sigma.
+stop_sigma = 3.0
+confirm = true            # only enter on a bar that closes back toward VWAP
+allow_short = true        # also short stretches above the upper band
+
+max_trades_per_day = 4
+risk_pct = 0.005          # aim to lose about 0.5% of the account if the stop is hit
+max_position_pct = 0.95   # most of the account to put in one trade
+
+# Extra limits. Neither can guarantee a maximum loss if price jumps suddenly.
+max_short_pct = 0.25         # most of the account to put in one short
+# After losing this much in a day (open trades count), close up and stop until tomorrow.
+daily_loss_limit_pct = 0.01  # 0.01 = 1%; 0 = off
+
+# Live minute data. "iex" is free but covers only trades on the IEX exchange, so its
+# VWAP differs from the full-market VWAP the backtest uses. "sip" needs a paid plan.
+feed = "iex"
+
+[trend]
+# Settings for the trend strategy (--strategy trend). Backtest only for now.
+# Own the symbol while it closes above its trend_days average, else hold cash.
+trend_days = 200
+max_position_pct = 0.98   # the rest stays in cash to allow for price gaps
+
+[breakout]
+# Settings for the breakout strategy (--strategy breakout). Backtest only, for crypto:
+# use btc.toml. Every rule uses hourly closing prices, day and night.
+entry_hours = 72          # buy above the highest close of this many hours
+exit_hours = 72           # sell below the lowest close of this many hours
+trend_hours = 1000        # only buy above this average
+vol_hours = 24            # hours used to measure volatility
+stop_vols = 5.0           # stop distance, in typical hourly moves (standard deviations)
+risk_pct = 0.01           # aim to lose about 1% of the account if the stop is hit
+max_position_pct = 0.95   # most of the account to put in one trade

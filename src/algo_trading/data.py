@@ -75,6 +75,34 @@ def load_alpaca_minutes(client, symbol: str, start: datetime, end: datetime | No
     return clean_minutes(df.xs(symbol, level="symbol"))
 
 
+def load_hour_csv(path) -> pd.DataFrame:
+    """CSV with timestamp,open,high,low,close,volume. Timestamps are bar starts in UTC."""
+    df = pd.read_csv(path)
+    if "timestamp" not in df.columns:
+        raise ValueError("Hourly price file needs a timestamp column")
+    stamps = pd.DatetimeIndex(pd.to_datetime(df.pop("timestamp"), utc=True))
+    return clean(df.set_axis(stamps.tz_localize(None).rename("timestamp")))
+
+
+def load_alpaca_crypto(symbol: str, start: datetime, end: datetime | None = None,
+                       hourly: bool = False) -> pd.DataFrame:
+    """Finished daily or hourly crypto bars, by UTC start time. No keys are needed."""
+    from alpaca.data.historical import CryptoHistoricalDataClient
+    from alpaca.data.requests import CryptoBarsRequest
+    from alpaca.data.timeframe import TimeFrame
+
+    request = CryptoBarsRequest(symbol_or_symbols=symbol, start=start, end=end,
+                                timeframe=TimeFrame.Hour if hourly else TimeFrame.Day)
+    df = CryptoHistoricalDataClient().get_crypto_bars(request).df
+    if df.empty:
+        raise ValueError(f"Alpaca returned no crypto prices for {symbol}")
+    df = df.xs(symbol, level="symbol")
+    # The newest bar is still changing.
+    df = df[df.index < pd.Timestamp.now(tz="UTC").floor("h" if hourly else "D")]
+    df.index = df.index.tz_localize(None)
+    return clean(df)
+
+
 def load_alpaca(client, symbol: str, start: datetime, end: datetime | None = None) -> pd.DataFrame:
     from alpaca.data.enums import Adjustment, DataFeed
     from alpaca.data.requests import StockBarsRequest

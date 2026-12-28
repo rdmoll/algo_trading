@@ -1,4 +1,4 @@
-"""Command line: `algo-trading backtest` and `algo-trading trade`, for either strategy."""
+"""Command line: `algo-trading backtest` and `algo-trading trade`, for every strategy."""
 import argparse
 import logging
 import sys
@@ -10,12 +10,14 @@ from dotenv import find_dotenv, load_dotenv
 
 from .backtest import format_report, run_backtest
 from .config import AlpacaConfig, BacktestConfig, load_settings
-from .data import load_alpaca, load_alpaca_minutes, load_csv, load_minute_csv
+from .data import (
+    load_alpaca, load_alpaca_crypto, load_alpaca_minutes, load_csv, load_hour_csv, load_minute_csv)
 
 STRATEGIES = {
     "rsi": "daily: buy a short dip in an uptrend (2-day RSI), hold for days",
     "vwap": "intraday: fade stretches away from VWAP on minute bars, flat by the close",
     "trend": "daily: own the symbol while above its long-term average (backtest only)",
+    "breakout": "hourly: buy new highs in an uptrend, for crypto (backtest only)",
 }
 
 
@@ -31,7 +33,8 @@ def main(argv=None):
                         + " (default: rsi)")
     # Backtest options left off the command line use the settings file.
     bt = sub.add_parser("backtest", parents=[shared], help="test a strategy on past prices")
-    bt.add_argument("--csv", help="price file: daily for rsi and trend, minute bars for vwap")
+    bt.add_argument("--csv", help="price file: daily for rsi and trend, minute bars for vwap, "
+                                 "hourly for breakout")
     bt.add_argument("--start", help="first possible trade date")
     bt.add_argument("--end", help="last date")
     bt.add_argument("--cash", type=float, help="starting money")
@@ -47,16 +50,20 @@ def main(argv=None):
             given = {f.name: getattr(args, f.name, None) for f in fields(BacktestConfig)}
             if args.strategy == "vwap":
                 given["minute_csv"], given["csv"] = given["csv"], None
+            if args.strategy == "breakout":
+                given["hour_csv"], given["csv"] = given["csv"], None
             bt_cfg = replace(settings.backtest, **{k: v for k, v in given.items() if v is not None})
             if args.strategy == "vwap":
                 _backtest_vwap(bt_cfg, settings)
             elif args.strategy == "trend":
                 _backtest_trend(bt_cfg, settings)
+            elif args.strategy == "breakout":
+                _backtest_breakout(bt_cfg, settings)
             else:
                 _backtest(bt_cfg, settings.strategy)
         else:
-            if args.strategy == "trend":
-                raise ValueError("The trend strategy can only be backtested for now")
+            if args.strategy in ("trend", "breakout"):
+                raise ValueError(f"The {args.strategy} strategy can only be backtested for now")
             from .trader import make_clients
             alpaca = AlpacaConfig.from_env()
             logging.info("Account type: %s, strategy: %s",
@@ -102,6 +109,27 @@ def _backtest_trend(bt, settings):
     bars, start = _daily_bars(bt, symbol, cfg.trend_days)
     result = run_trend_backtest(bars, cfg, bt.cash, bt.slippage_bps, start)
     _report(result, f"{symbol} trend strategy, prices from {bt.csv or 'Alpaca'}", bt)
+
+
+def _backtest_breakout(bt, settings):
+    from .breakout import run_breakout_backtest
+    symbol, cfg = settings.strategy.symbol, settings.breakout
+    if "/" not in symbol:
+        raise ValueError(f"breakout needs a crypto symbol like BTC/USD, not {symbol} "
+                         "(try --config btc.toml)")
+    start, end = _dates(bt)
+    stop = end + timedelta(days=1) if end else None
+    if bt.hour_csv:
+        bars = load_hour_csv(bt.hour_csv)
+    else:
+        warmup = timedelta(hours=2 * max(cfg.trend_hours, cfg.entry_hours, cfg.exit_hours,
+                                         cfg.vol_hours))
+        bars = load_alpaca_crypto(symbol, (start - warmup).replace(tzinfo=timezone.utc),
+                                  stop.replace(tzinfo=timezone.utc) if stop else None, hourly=True)
+    if stop:
+        bars = bars[bars.index < stop]
+    result = run_breakout_backtest(bars, cfg, bt.cash, bt.slippage_bps, start)
+    _report(result, f"{symbol} breakout strategy, hourly prices from {bt.hour_csv or 'Alpaca'}", bt)
 
 
 def _backtest(bt, cfg):

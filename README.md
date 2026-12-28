@@ -1,12 +1,13 @@
 # SPY trading bot
 
-Three strategies for trading SPY. Pick one with `--strategy`:
+Three strategies for trading SPY, and one for Bitcoin. Pick one with `--strategy`:
 
 | Strategy | Style | Summary |
 |---|---|---|
 | `rsi` (default) | Daily, holds for days | Buys a short dip, but only when the long-term trend is up |
 | `vwap` | Intraday, flat by the close | Fades stretches away from VWAP on 1-minute bars |
 | `trend` (backtest only) | Daily, holds for months | Owns SPY while it is above its 200-day average, else holds cash |
+| `breakout` (backtest only) | Hourly, holds for hours to days | Buys BTC at a new high in an uptrend, sells at a new low |
 
 Uses practice money (Alpaca paper trading) by default.
 
@@ -35,6 +36,28 @@ A stop-loss is not a guaranteed price. If SPY opens below the stop, the loss is 
 | Trade size | 98% of the account |
 
 Change these in the `[trend]` section of `config.toml`. This strategy cannot trade live yet.
+
+## Rules: breakout
+
+For crypto only, with the settings in `btc.toml`. Each rule uses finished hourly closing
+prices, day and night. Orders fill at the next hour's open.
+
+| Step | Rule |
+|---|---|
+| Buy | BTC closes above its highest close of the past 72 hours, and above its 1,000-hour average |
+| Sell | BTC closes below its lowest close of the past 72 hours |
+| Stop-loss | Sell if BTC closes 5 typical hourly moves below the close that triggered the buy |
+| Trade size | Aim to lose about 1% of the account if the stop is hit |
+
+Highs and lows are ignored because Alpaca's hourly crypto bars contain false spikes there.
+The stop is only checked once an hour, so a fast drop can lose more than planned.
+
+The hours were chosen on 2021-2024 prices. Costs matter a lot: the shorter settings first
+tried (24, 12 and 200 hours) traded more and lost money. Change them in the `[breakout]`
+section of `btc.toml`. This strategy cannot trade live yet.
+
+On 2025-2026 prices, which were not used to choose the hours, it lost 0.7% with costs of
+0.10% per fill and 11.7% with 0.25%. It has not shown a profit on new data.
 
 ## Rules: vwap
 
@@ -111,6 +134,7 @@ Use `--config other.toml` to load a different file. Run commands from this folde
 .venv/bin/algo-trading backtest --out results
 .venv/bin/algo-trading backtest --strategy trend --start 1994-01-01
 .venv/bin/algo-trading backtest --strategy vwap --start 2024-01-01 --out results-vwap
+.venv/bin/algo-trading backtest --strategy breakout --config btc.toml
 ```
 
 Useful options: `--start`, `--end`, `--slippage-bps`, and `--csv prices.csv`.
@@ -121,6 +145,7 @@ With a CSV, Alpaca keys are not needed.
   optionally `vwap` (each bar's own average price, which Alpaca provides). Timestamps
   are bar starts in New York time, unless the time zone is written in. Bars outside
   9:30 to 16:00 are ignored. Set `minute_csv` in `config.toml` to use a file by default.
+- breakout needs hourly prices with `timestamp,open,high,low,close,volume`, in UTC.
 
 Without a CSV, vwap downloads minute bars from Alpaca. That is about 100,000 bars a
 year, so a long backtest takes a few minutes to download. Use `--start` to keep it short.
@@ -136,6 +161,15 @@ Prices are adjusted for dividends. Taxes and interest on cash are left out.
 This downloads Yahoo Finance prices for the symbol in `config.toml` and saves
 them as `data/<symbol>.csv`. Set `csv` in `config.toml` to that file to use it.
 Run it again for newer prices. Yahoo does not officially support this download.
+
+### Bitcoin prices
+
+```sh
+.venv/bin/python scripts/download_btc_alpaca.py
+```
+
+This saves daily and hourly BTC prices from Alpaca, starting in January 2021, to `data/`.
+It needs no keys. `btc.toml` uses these files; run it again for newer prices.
 
 ## Trade
 
@@ -246,10 +280,11 @@ not restarted, so act on alert emails. Alpaca holds each stop-loss between runs.
 | `backtest.py` | Replays the rsi rules on old prices |
 | `trader.py` | Sends and checks Alpaca orders for rsi |
 | `trend.py` | trend rules and backtest |
+| `breakout.py` | breakout rules and backtest |
 | `vwap.py` | vwap trading rules, shared by its backtest and live bot |
 | `vwap_backtest.py` | Replays the vwap rules on old minute prices |
 | `vwap_trader.py` | Trades vwap live, minute by minute |
-| `data.py` | Loads daily and minute prices |
+| `data.py` | Loads daily, hourly and minute prices |
 | `config.py` | Reads `config.toml` and the Alpaca keys |
 | `cli.py` | Runs the commands |
 
