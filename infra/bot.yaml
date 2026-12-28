@@ -1,17 +1,25 @@
 AWSTemplateFormatVersion: "2010-09-09"
-Description: Runs the trading bot on weekday mornings and emails you if it fails.
+Description: Runs the trading bot on a schedule and emails you if it fails.
 
 Parameters:
   ImageUri: {Type: String}
   AlertEmail: {Type: String}
-  Strategy: {Type: String, Default: rsi, AllowedValues: [rsi, vwap]}
+  Strategy: {Type: String, Default: rsi, AllowedValues: [rsi, vwap, breakout]}
   Mode: {Type: String, Default: dry-run, AllowedValues: [dry-run, paper, live]}
   Schedule: {Type: String, Default: DISABLED, AllowedValues: [ENABLED, DISABLED]}
+  # The defaults are the SPY bot's: config.toml, 9:00 AM New York time on weekdays.
+  ConfigFile: {Type: String, Default: config.toml, AllowedPattern: "config[-a-z0-9]*\\.toml"}
+  ScheduleExpression: {Type: String, Default: "cron(0 9 ? * MON-FRI *)"}
+  ScheduleTimezone: {Type: String, Default: America/New_York}
 
 Conditions:
   DryRun: !Equals [!Ref Mode, dry-run]
   Live: !Equals [!Ref Mode, live]
   Vwap: !Equals [!Ref Strategy, vwap]
+  OtherConfig: !Not [!Equals [!Ref ConfigFile, config.toml]]
+  Daily: !Equals [!Ref Strategy, breakout]
+  # A daily bot that is switched on should log "Run finished" every day.
+  WatchDaily: !And [!Condition Daily, !Equals [!Ref Schedule, ENABLED]]
 
 Resources:
   # ---- Network: the bot can reach the internet, but nothing can connect to it ----
@@ -92,6 +100,8 @@ Resources:
             - trade
             - --strategy
             - !Ref Strategy
+            - !If [OtherConfig, --config, !Ref "AWS::NoValue"]
+            - !If [OtherConfig, !Ref ConfigFile, !Ref "AWS::NoValue"]
             - !If [DryRun, --dry-run, !Ref "AWS::NoValue"]
           # vwap must be running to close trades, so restart it after a crash.
           # AWS only restarts it if it had been running for 60 seconds.
@@ -112,7 +122,7 @@ Resources:
               awslogs-region: !Ref AWS::Region
               awslogs-stream-prefix: bot
 
-  # ---- Schedule: 9:00 AM New York time on weekdays ----
+  # ---- Schedule: 9:00 AM New York time on weekdays, unless set otherwise ----
   ScheduleGroup: {Type: AWS::Scheduler::ScheduleGroup}
   ScheduleRole:
     Type: AWS::IAM::Role
@@ -136,8 +146,8 @@ Resources:
     Properties:
       GroupName: !Ref ScheduleGroup
       State: !Ref Schedule
-      ScheduleExpression: cron(0 9 ? * MON-FRI *)
-      ScheduleExpressionTimezone: America/New_York
+      ScheduleExpression: !Ref ScheduleExpression
+      ScheduleExpressionTimezone: !Ref ScheduleTimezone
       FlexibleTimeWindow: {Mode: "OFF"}
       Target:
         Arn: !GetAtt Cluster.Arn
@@ -218,6 +228,33 @@ Resources:
       Threshold: 1
       ComparisonOperator: GreaterThanOrEqualToThreshold
       TreatMissingData: notBreaching
+      AlarmActions: [!Ref Alerts]
+
+  # No "Run finished" in the last 24 hours: a day's run never happened or never ended.
+  # The breakout bot runs once a day, so every 24-hour window should hold one.
+  # The count starts before the schedule is on, so a test run counts toward the first day.
+  RunCount:
+    Type: AWS::Logs::MetricFilter
+    Condition: Daily
+    Properties:
+      LogGroupName: !Ref Logs
+      FilterPattern: '"Run finished"'
+      MetricTransformations:
+        - {MetricNamespace: !Ref "AWS::StackName", MetricName: RunFinished, MetricValue: "1"}
+  MissedRunAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: WatchDaily
+    Properties:
+      AlarmDescription: The trading bot has not finished a run in 24 hours. Check its logs.
+      Namespace: !Ref AWS::StackName
+      MetricName: RunFinished
+      Statistic: Sum
+      Period: 3600
+      EvaluationPeriods: 24
+      DatapointsToAlarm: 24
+      Threshold: 1
+      ComparisonOperator: LessThanThreshold
+      TreatMissingData: breaching
       AlarmActions: [!Ref Alerts]
 
 Outputs:

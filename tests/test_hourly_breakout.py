@@ -6,12 +6,12 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from algo_trading.breakout import position_size, run_breakout_backtest
+from algo_trading.hourly_breakout import position_size, run_hourly_breakout_backtest
 from algo_trading.cli import main
-from algo_trading.config import BreakoutConfig, load_settings
+from algo_trading.config import HourlyBreakoutConfig, load_settings
 from algo_trading.data import load_hour_csv
 
-CFG = BreakoutConfig(entry_hours=3, exit_hours=2, trend_hours=3, vol_hours=2, stop_vols=50.0,
+CFG = HourlyBreakoutConfig(entry_hours=3, exit_hours=2, trend_hours=3, vol_hours=2, stop_vols=50.0,
                      risk_pct=0.99, max_position_pct=1.0)
 ROOT = Path(__file__).parent.parent
 
@@ -33,24 +33,24 @@ def random_bars(n=600, seed=1):
 
 
 def test_trades_at_next_open_and_profit_adds_up():
-    r = run_breakout_backtest(bars(UP_THEN_DOWN), CFG, slippage_bps=0)
+    r = run_hourly_breakout_backtest(bars(UP_THEN_DOWN), CFG, slippage_bps=0)
     t, = r.trades.itertuples()
     assert (t.entry_price, t.exit_price, t.reason) == (14, 10.5, "exit signal")
     assert r.equity.iloc[-1] == pytest.approx(100_000 + t.pnl)
 
 
 def test_fractional_size_costs_and_no_borrowing():
-    r = run_breakout_backtest(bars(UP_THEN_DOWN), CFG, cash=5, slippage_bps=100)
+    r = run_hourly_breakout_backtest(bars(UP_THEN_DOWN), CFG, cash=5, slippage_bps=100)
     t = r.trades.iloc[0]
     assert t.entry_price == pytest.approx(14.14) and t.exit_price == pytest.approx(10.395)
     assert 0 < t.qty < 1 and t.qty * t.entry_price <= 5
 
 
 def test_stop_loss_and_risk_size():
-    cfg = BreakoutConfig(entry_hours=3, exit_hours=100, trend_hours=3, vol_hours=100,
+    cfg = HourlyBreakoutConfig(entry_hours=3, exit_hours=100, trend_hours=3, vol_hours=100,
                          stop_vols=2.0, max_position_pct=0.95)
     b = random_bars()
-    stopped = run_breakout_backtest(b, cfg, slippage_bps=0).trades.query("reason == 'stop-loss'")
+    stopped = run_hourly_breakout_backtest(b, cfg, slippage_bps=0).trades.query("reason == 'stop-loss'")
     assert len(stopped) > 3
     for t in stopped.itertuples():  # sold at the open after a close at or below the stop
         assert b["open"][t.exit_date] == t.exit_price < t.entry_price
@@ -63,7 +63,7 @@ def test_false_spikes_in_highs_and_lows_change_nothing():
     spiked = b.copy()
     spiked.iloc[::7, 1] *= 1.5
     spiked.iloc[::5, 2] *= 0.1
-    a, z = run_breakout_backtest(b, CFG), run_breakout_backtest(spiked, CFG)
+    a, z = run_hourly_breakout_backtest(b, CFG), run_hourly_breakout_backtest(spiked, CFG)
     pd.testing.assert_series_equal(a.equity, z.equity)
 
 
@@ -72,35 +72,36 @@ def test_no_lookahead():
     b = random_bars()
     changed = b.copy()
     changed.iloc[400:, :4] *= 2
-    a, z = run_breakout_backtest(b, CFG), run_breakout_backtest(changed, CFG)
+    a, z = run_hourly_breakout_backtest(b, CFG), run_hourly_breakout_backtest(changed, CFG)
     assert len(a.trades) > 5
     pd.testing.assert_series_equal(a.equity[:b.index[399]], z.equity[:b.index[399]])
 
 
 def test_open_trade_closes_at_end_start_date_and_too_little_data():
     b = bars(UP_THEN_DOWN)
-    assert run_breakout_backtest(b[:5], CFG, slippage_bps=0).trades.iloc[0].reason == "end of data"
-    assert run_breakout_backtest(b, CFG, start=b.index[4]).equity.index[0] == b.index[4]
+    assert run_hourly_breakout_backtest(b[:5], CFG, slippage_bps=0).trades.iloc[0].reason == "end of data"
+    assert run_hourly_breakout_backtest(b, CFG, start=b.index[4]).equity.index[0] == b.index[4]
     with pytest.raises(ValueError, match="Not enough"):
-        run_breakout_backtest(b[:3], CFG)
+        run_hourly_breakout_backtest(b[:3], CFG)
 
 
 def test_sharpe_uses_daily_changes_and_a_365_day_year():
-    r = run_breakout_backtest(random_bars(), CFG)
+    r = run_hourly_breakout_backtest(random_bars(), CFG)
     daily = r.equity.resample("D").last().pct_change().dropna()
     assert r.stats["strategy"]["sharpe"] == pytest.approx(daily.mean() / daily.std() * 365 ** 0.5)
 
 
-@pytest.mark.parametrize("name", ["config.toml", "btc.toml"])
-def test_shipped_settings(name):
-    assert set(tomllib.loads((ROOT / name).read_text())["breakout"]) == set(asdict(BreakoutConfig()))
-    load_settings(ROOT / name)
+def test_shipped_settings():
+    path = ROOT / "hourly-btc.toml"
+    shipped = tomllib.loads(path.read_text())["hourly_breakout"]
+    assert set(shipped) == set(asdict(HourlyBreakoutConfig()))
+    load_settings(path)
 
 
 @pytest.mark.parametrize("text", ["entry_hours=0", "vol_hours=1", "stop_vols=0", "risk_pct=1.0"])
 def test_bad_settings(tmp_path, text):
     p = tmp_path / "c.toml"
-    p.write_text(f"[breakout]\n{text}")
+    p.write_text(f"[hourly_breakout]\n{text}")
     with pytest.raises(ValueError):
         load_settings(p)
 
@@ -116,8 +117,8 @@ def test_command_line(tmp_path, capsys):
     random_bars(1500).to_csv(prices, index_label="timestamp")
     text = f'[strategy]\nsymbol="BTC/USD"\n[backtest]\nhour_csv="{prices}"\nstart="2024-01-01"\n'
     cfg.write_text(text)
-    assert main(["backtest", "--strategy", "breakout", "--config", str(cfg)]) == 0
-    assert "breakout strategy" in capsys.readouterr().out
-    assert main(["trade", "--strategy", "breakout", "--config", str(cfg)]) == 1
+    assert main(["backtest", "--strategy", "hourly-breakout", "--config", str(cfg)]) == 0
+    assert "hourly-breakout strategy" in capsys.readouterr().out
+    assert main(["trade", "--strategy", "hourly-breakout", "--config", str(cfg)]) == 1
     cfg.write_text(text.replace("BTC/USD", "SPY"))
-    assert main(["backtest", "--strategy", "breakout", "--config", str(cfg)]) == 1
+    assert main(["backtest", "--strategy", "hourly-breakout", "--config", str(cfg)]) == 1

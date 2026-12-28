@@ -1,6 +1,7 @@
-"""Download daily prices from Yahoo Finance for the symbol in config.toml.
+"""Download daily prices from Yahoo Finance for the symbol in config.toml, or others.
 
-Saves data/<symbol>.csv in the project folder, replacing any older copy.
+Saves data/<symbol>.csv in the project folder, replacing any older copy. Crypto
+pairs are written as Alpaca writes them, like BTC/USD, and saved as btc-usd.csv.
 Prices are adjusted for dividends and splits. No keys are needed.
 Yahoo does not officially support this address, so it may stop working.
 """
@@ -14,7 +15,7 @@ import pandas as pd
 import requests
 
 from algo_trading.config import load_config
-from algo_trading.data import COLUMNS, clean
+from algo_trading.data import COLUMNS, clean, file_name
 
 ROOT = Path(__file__).resolve().parent.parent
 URL = "https://query1.finance.yahoo.com/v8/finance/chart/"
@@ -57,9 +58,9 @@ def parse(payload: dict, now: float) -> pd.DataFrame:
 
 def download(symbol: str) -> pd.DataFrame:
     now = time.time()
-    # Yahoo writes share classes with a dash: BRK.B is BRK-B.
+    # Yahoo writes share classes and crypto pairs with a dash: BRK-B, BTC-USD.
     response = requests.get(
-        URL + quote(symbol.replace(".", "-"), safe=""),
+        URL + quote(symbol.replace(".", "-").replace("/", "-"), safe=""),
         params={"period1": 0, "period2": int(now), "interval": "1d"},
         headers={"User-Agent": "Mozilla/5.0"}, timeout=60)
     if response.status_code == 404:
@@ -69,9 +70,10 @@ def download(symbol: str) -> pd.DataFrame:
 
 
 def output_path(symbol: str) -> Path:
-    if not all(c.isalnum() or c in ".-" for c in symbol) or not symbol[0].isalnum():
+    if not symbol or not all(c.isalnum() or c in ".-/" for c in symbol) \
+            or not symbol[0].isalnum() or symbol.count("/") > 1:
         raise ValueError(f"Not a valid symbol: {symbol}")
-    return ROOT / "data" / f"{symbol.lower()}.csv"
+    return ROOT / "data" / file_name(symbol)
 
 
 def save(bars: pd.DataFrame, path: Path):
@@ -82,21 +84,35 @@ def save(bars: pd.DataFrame, path: Path):
     temp.replace(path)
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description="Download Yahoo prices for the symbol in config.toml")
     parser.add_argument("--config", default=ROOT / "config.toml", help="settings file")
-    args = parser.parse_args()
+    parser.add_argument("--symbols", help="comma-separated, like SPY,AAPL,BTC/USD "
+                        "(default: the symbol in the settings file)")
+    args = parser.parse_args(argv)
     try:
         strategy, backtest = load_config(args.config)
-        path = output_path(strategy.symbol)
-        bars = download(strategy.symbol)
-        save(bars, path)
-    except (ValueError, KeyError, TypeError, IndexError, OSError) as e:
-        print(f"Download failed: {type(e).__name__}: {e}", file=sys.stderr)
+    except ValueError as e:
+        print(f"Download failed: {e}", file=sys.stderr)
         return 1
-    print(f"Saved {len(bars)} days of {strategy.symbol} prices "
-          f"({bars.index[0]:%Y-%m-%d} to {bars.index[-1]:%Y-%m-%d}) to {path}")
-    if not backtest.csv or (ROOT / backtest.csv).resolve() != path:
+    symbols = [s.strip().upper() for s in (args.symbols or "").split(",") if s.strip()]
+    failed = 0
+    for symbol in symbols or [strategy.symbol]:
+        try:
+            path = output_path(symbol)
+            bars = download(symbol)
+            save(bars, path)
+        except (ValueError, KeyError, TypeError, IndexError, OSError) as e:
+            print(f"Download failed for {symbol}: {type(e).__name__}: {e}", file=sys.stderr)
+            failed += 1
+            continue
+        print(f"Saved {len(bars)} days of {symbol} prices "
+              f"({bars.index[0]:%Y-%m-%d} to {bars.index[-1]:%Y-%m-%d}) to {path}")
+    if failed:
+        return 1
+    if symbols:
+        print("To compare them: algo-trading compare --csv-dir data --symbols " + ",".join(symbols))
+    elif not backtest.csv or (ROOT / backtest.csv).resolve() != path:
         print(f'To use this file, set csv = "data/{path.name}" in your settings file')
     return 0
 

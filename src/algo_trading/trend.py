@@ -4,12 +4,12 @@ A signal from one day's close is traded at the next day's open, so the backtest 
 peeks at the future. There is no stop-loss: dropping below the average is the exit.
 Leftover cash earns no interest.
 """
-import math
 
 import pandas as pd
 
 from .backtest import BacktestResult, _curve_stats
 from .config import TrendConfig
+from .data import round_down
 
 
 def wants_to_own(bars: pd.DataFrame, cfg: TrendConfig) -> pd.Series:
@@ -19,7 +19,9 @@ def wants_to_own(bars: pd.DataFrame, cfg: TrendConfig) -> pd.Series:
 
 
 def run_trend_backtest(bars: pd.DataFrame, cfg: TrendConfig, cash: float = 100_000.0,
-                       slippage_bps: float = 2.0, start=None) -> BacktestResult:
+                       slippage_bps: float = 2.0, start=None,
+                       fractional: bool = False) -> BacktestResult:
+    """fractional allows buying part of a unit, as with crypto."""
     signal = wants_to_own(bars, cfg)
     ready = signal.notna()
     if start is not None:
@@ -50,7 +52,7 @@ def run_trend_backtest(bars: pd.DataFrame, cfg: TrendConfig, cash: float = 100_0
             close_trade(dates[i], opens[i], "below average")
         elif not qty and own:
             price = opens[i] * (1 + slip)
-            qty = math.floor(cash * cfg.max_position_pct / price)
+            qty = round_down(cash * cfg.max_position_pct / price, fractional)
             if qty:
                 entry_price, entry_date = price, dates[i]
                 cash -= qty * price

@@ -5,6 +5,8 @@
 # Settings for the rsi strategy. The symbol is used by both strategies.
 # Stock or ETF to trade. Sell any shares of the old symbol before changing this:
 # the bot only manages the symbol named here.
+# Crypto pairs are written like "BTC/USD". They can be backtested with rsi and
+# trend (fractions of a coin allowed), but not traded yet.
 symbol = "SPY"
 
 # Buy when price closes above its trend_days average and RSI is below rsi_entry.
@@ -32,9 +34,14 @@ slippage_bps = 0.5        # cost per buy or sell; 2 = 0.02%
 # The files' prices must be for the symbol above.
 csv = "data/spy.csv"      # daily prices, for the rsi strategy
 minute_csv = ""           # minute prices, for the vwap strategy
-hour_csv = ""             # hourly prices, for the breakout strategy
+hour_csv = ""             # hourly prices, for the hourly-breakout strategy
 
 out = ""                  # folder for trades.csv and equity.csv; "" = don't save
+
+# For `algo-trading compare`: the newest years are held back as a test period.
+# Tune settings on the earlier years only, then check the test years.
+test_start = ""           # first test day, like "2023-01-01"; "" = use test_years
+test_years = 3.0          # with test_start = "", hold back this many years
 
 [vwap]
 # Settings for the vwap strategy (--strategy vwap). Intraday: every trade is closed
@@ -70,12 +77,23 @@ trend_days = 200
 max_position_pct = 0.98   # the rest stays in cash to allow for price gaps
 
 [breakout]
-# Settings for the breakout strategy (--strategy breakout). Backtest only, for crypto:
-# use btc.toml. Every rule uses hourly closing prices, day and night.
-entry_hours = 72          # buy above the highest close of this many hours
-exit_hours = 72           # sell below the lowest close of this many hours
-trend_hours = 1000        # only buy above this average
-vol_hours = 24            # hours used to measure volatility
-stop_vols = 5.0           # stop distance, in typical hourly moves (standard deviations)
-risk_pct = 0.01           # aim to lose about 1% of the account if the stop is hit
-max_position_pct = 0.95   # most of the account to put in one trade
+# Settings for the breakout strategy (--strategy breakout). Backtest only for now.
+# Buy when the close beats the highest high of the previous entry_days days.
+# Sell when the close falls below the lowest low of the previous exit_days days.
+entry_days = 50
+exit_days = 20
+# Only buy while the close is above its trend_days average. 0 = no filter.
+trend_days = 0
+max_position_pct = 0.98   # the rest stays in cash to allow for price gaps
+
+[rotation]
+# Settings for momentum rotation (--strategy rotation). Backtest only for now.
+# At each month's last close, rank these by their return over lookback_days and hold
+# the top `hold` in equal shares from the next open. Crypto pairs like "BTC/USD" work
+# too; a mix of stocks and crypto is lined up on stock-market days.
+symbols = ["SPY", "QQQ", "IWM", "EFA", "EEM", "TLT", "GLD"]
+lookback_days = 126       # about 6 months of trading days
+hold = 2
+absolute = true           # only hold symbols that rose; otherwise keep that share in cash
+benchmark = "SPY"         # compare with buying and holding this; must be in symbols
+max_position_pct = 0.98   # share of the account invested when every slot is full

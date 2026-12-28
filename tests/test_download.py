@@ -46,3 +46,18 @@ def test_file_name():
     assert dl.output_path("BRK.B") == dl.ROOT / "data" / "brk.b.csv"
     with pytest.raises(ValueError):
         dl.output_path("../X")
+
+
+def test_crypto_file_name_and_several_symbols(monkeypatch, tmp_path, capsys):
+    assert dl.output_path("BTC/USD") == dl.ROOT / "data" / "btc-usd.csv"
+    with pytest.raises(ValueError):
+        dl.output_path("A/B/C")
+    asked, saved = [], []
+    one_day = pd.DataFrame({c: [1.0] for c in dl.COLUMNS}, index=pd.to_datetime(["2024-01-02"]))
+    monkeypatch.setattr(dl, "download", lambda s: asked.append(s) or one_day)
+    monkeypatch.setattr(dl, "save", lambda bars, path: saved.append(path.name))
+    cfg = tmp_path / "c.toml"
+    cfg.write_text("[strategy]\nsymbol='SPY'\n")
+    assert dl.main(["--config", str(cfg), "--symbols", "aapl, btc/usd"]) == 0
+    assert asked == ["AAPL", "BTC/USD"] and saved == ["aapl.csv", "btc-usd.csv"]
+    assert "--csv-dir data --symbols AAPL,BTC/USD" in capsys.readouterr().out

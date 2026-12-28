@@ -2,6 +2,7 @@
 !pyproject.toml
 !requirements.lock
 !config.toml
+!config-*.toml
 !src
 **/__pycache__
 **/*.egg-info

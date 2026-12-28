@@ -1,13 +1,15 @@
-# SPY trading bot
+# SPY and crypto trading bot
 
-Three strategies for trading SPY, and one for Bitcoin. Pick one with `--strategy`:
+Strategies for trading SPY, and breakout for crypto pairs. Pick one with `--strategy`:
 
 | Strategy | Style | Summary |
 |---|---|---|
 | `rsi` (default) | Daily, holds for days | Buys a short dip, but only when the long-term trend is up |
 | `vwap` | Intraday, flat by the close | Fades stretches away from VWAP on 1-minute bars |
 | `trend` (backtest only) | Daily, holds for months | Owns SPY while it is above its 200-day average, else holds cash |
-| `breakout` (backtest only) | Hourly, holds for hours to days | Buys BTC at a new high in an uptrend, sells at a new low |
+| `breakout` (trades crypto) | Daily, holds for weeks | Buys a new 50-day high, sells a new 20-day low |
+| `hourly-breakout` (backtest only) | Hourly, holds for hours to days | Buys BTC at a new 72-hour high in an uptrend, sells at a new low |
+| `rotation` (backtest only) | Monthly | Holds the 2 of a list of ETFs (or coins) that rose most over 6 months |
 
 Uses practice money (Alpaca paper trading) by default.
 
@@ -39,7 +41,21 @@ Change these in the `[trend]` section of `config.toml`. This strategy cannot tra
 
 ## Rules: breakout
 
-For crypto only, with the settings in `btc.toml`. Each rule uses finished hourly closing
+| Step | Rule |
+|---|---|
+| Buy | SPY closes above the highest high of the previous 50 days; buy at the next open |
+| Sell | SPY closes below the lowest low of the previous 20 days; sell at the next open |
+| Stop-loss | None. The 20-day low rises with price, so it acts as a trailing stop |
+| Trade size | 98% of the account |
+
+Change these in the `[breakout]` section of `config.toml`. Set `trend_days = 200` to buy
+only while the close is above its 200-day average; exits are unchanged. It trades
+crypto pairs live (see Crypto breakout bots below); for stocks it is backtest only.
+
+## Rules: hourly-breakout
+
+A separate strategy from `breakout`, and not used by the paper bots. For crypto only,
+with the settings in `hourly-btc.toml`. Each rule uses finished hourly closing
 prices, day and night. Orders fill at the next hour's open.
 
 | Step | Rule |
@@ -53,11 +69,27 @@ Highs and lows are ignored because Alpaca's hourly crypto bars contain false spi
 The stop is only checked once an hour, so a fast drop can lose more than planned.
 
 The hours were chosen on 2021-2024 prices. Costs matter a lot: the shorter settings first
-tried (24, 12 and 200 hours) traded more and lost money. Change them in the `[breakout]`
-section of `btc.toml`. This strategy cannot trade live yet.
+tried (24, 12 and 200 hours) traded more and lost money. Change them in the `[hourly_breakout]`
+section of `hourly-btc.toml`. This strategy cannot trade live yet.
 
 On 2025-2026 prices, which were not used to choose the hours, it lost 0.7% with costs of
 0.10% per fill and 11.7% with 0.25%. It has not shown a profit on new data.
+
+## Rules: rotation
+
+| Step | Rule |
+|---|---|
+| Pick | At each month's last close, rank the `[rotation]` symbols by their return over the last 126 trading days (about 6 months) |
+| Hold | The top 2, each with half the account, from the next open |
+| Cash | A symbol whose 6-month return is below zero is not held; its half stays in cash |
+| Switch | Sell a symbol only when it drops out of the top 2; keep the ones that stay |
+| Compare with | Buying and holding SPY |
+
+The default list is SPY, QQQ (big tech), IWM (small companies), EFA (developed markets
+outside the US), EEM (emerging markets), TLT (long US Treasury bonds) and GLD (gold).
+Crypto pairs can go in the list too. Prices are lined up on the days every symbol has
+a price, so a mix of stocks and crypto uses stock-market days. This strategy cannot
+trade live yet.
 
 ## Rules: vwap
 
@@ -134,7 +166,6 @@ Use `--config other.toml` to load a different file. Run commands from this folde
 .venv/bin/algo-trading backtest --out results
 .venv/bin/algo-trading backtest --strategy trend --start 1994-01-01
 .venv/bin/algo-trading backtest --strategy vwap --start 2024-01-01 --out results-vwap
-.venv/bin/algo-trading backtest --strategy breakout --config btc.toml
 ```
 
 Useful options: `--start`, `--end`, `--slippage-bps`, and `--csv prices.csv`.
@@ -145,12 +176,60 @@ With a CSV, Alpaca keys are not needed.
   optionally `vwap` (each bar's own average price, which Alpaca provides). Timestamps
   are bar starts in New York time, unless the time zone is written in. Bars outside
   9:30 to 16:00 are ignored. Set `minute_csv` in `config.toml` to use a file by default.
-- breakout needs hourly prices with `timestamp,open,high,low,close,volume`, in UTC.
 
 Without a CSV, vwap downloads minute bars from Alpaca. That is about 100,000 bars a
 year, so a long backtest takes a few minutes to download. Use `--start` to keep it short.
 
 Prices are adjusted for dividends. Taxes and interest on cash are left out.
+
+### Compare strategies
+
+```sh
+.venv/bin/algo-trading compare
+.venv/bin/algo-trading compare --start 2000-01-01 --test-start 2020-01-01 --slippage-bps 2
+```
+
+This backtests every daily strategy (rsi, trend and breakout) on the same prices and costs,
+next to buy-and-hold, and splits the run in two:
+
+- **Tuning years:** change settings while looking at these.
+- **Test years:** the newest years, held back (3 by default, or set `test_start` or
+  `test_years` in `config.toml`). Check these only after you finish tuning. A strategy
+  that does well in the tuning years but not the test years was probably fitted to luck.
+
+Each period starts with fresh cash. `--strategies trend` picks some, and `--out results`
+saves `comparison.csv`. vwap needs minute prices, so it is not included yet.
+
+Rotation trades a list of symbols rather than one, so it gets its own report, against
+buying and holding SPY. Ask for it by name:
+
+```sh
+.venv/bin/python scripts/download_data.py --symbols SPY,QQQ,IWM,EFA,EEM,TLT,GLD
+.venv/bin/algo-trading compare --csv-dir data --strategies rsi,trend,breakout,rotation
+.venv/bin/algo-trading backtest --strategy rotation --csv-dir data --out results-rotation
+```
+
+To compare several stocks, ETFs or crypto pairs at once, download them and point at the folder:
+
+```sh
+.venv/bin/python scripts/download_data.py --symbols SPY,QQQ,AAPL,NVDA,BTC/USD,ETH/USD
+.venv/bin/algo-trading compare --csv-dir data --symbols SPY,QQQ,AAPL,NVDA,BTC/USD,ETH/USD
+```
+
+Each symbol gets its own report, then one table of test-year Sharpe ratios. Without
+`--csv-dir`, prices come from Alpaca: stocks need your keys, crypto does not.
+
+### Crypto
+
+Write crypto pairs as Alpaca does, like `BTC/USD`. rsi and trend can backtest them;
+vwap cannot. Only breakout can trade them (see Crypto breakout bots). A few differences from stocks:
+
+- Crypto trades every day, so its days run midnight to midnight UTC, and Sharpe ratios
+  count 365 days a year instead of 252.
+- The backtest can buy a fraction of a coin (to 6 decimal places).
+- Crypto spreads and fees are much bigger than SPY's. Alpaca charges up to 0.25% a
+  side, so test with `--slippage-bps 25` or more.
+- Alpaca's crypto prices only go back a few years. Yahoo's go back further.
 
 ### Get prices without Alpaca keys
 
@@ -159,17 +238,19 @@ Prices are adjusted for dividends. Taxes and interest on cash are left out.
 ```
 
 This downloads Yahoo Finance prices for the symbol in `config.toml` and saves
-them as `data/<symbol>.csv`. Set `csv` in `config.toml` to that file to use it.
+them as `data/<symbol>.csv` (`BTC/USD` becomes `data/btc-usd.csv`). Add
+`--symbols SPY,AAPL,BTC/USD` to download several. Set `csv` in `config.toml` to that file to use it.
 Run it again for newer prices. Yahoo does not officially support this download.
 
-### Bitcoin prices
+### Hourly Bitcoin prices
 
 ```sh
-.venv/bin/python scripts/download_btc_alpaca.py
+.venv/bin/python scripts/download_btc_hourly.py
+.venv/bin/algo-trading backtest --strategy hourly-breakout --config hourly-btc.toml
 ```
 
-This saves daily and hourly BTC prices from Alpaca, starting in January 2021, to `data/`.
-It needs no keys. `btc.toml` uses these files; run it again for newer prices.
+The first command saves hourly BTC prices from Alpaca to `data/btc-hourly.csv`. It needs no
+keys. For other files, use `timestamp,open,high,low,close,volume` columns, in UTC.
 
 ## Trade
 
@@ -200,6 +281,69 @@ refuses to start if the account holds SPY that it did not buy.
 
 Real money needs both `ALPACA_PAPER=false` and `CONFIRM_LIVE_TRADING=yes`.
 
+## Crypto breakout bots
+
+Each pair has its own bot, settings file, keys and Alpaca paper account:
+
+| Bot | Settings | Keys |
+|---|---|---|
+| btc | `config-btc.toml` | `.env.btc` |
+| eth | `config-eth.toml` | `.env.eth` |
+
+The settings files hold the frozen rules for the paper test: buy a close above the
+previous 50 days' high while above the 200-day average, sell a close below the previous
+20 days' low, and spend 98% of the cash. Changing them restarts the test.
+
+### Keys
+
+1. In Alpaca, open a new paper account for each bot and make an API key pair in it.
+2. `cp .env.btc.example .env.btc` and add the BTC account's keys. Same for eth.
+3. git ignores every `.env.*` file except the examples. This repo is public, so check
+   `git status` never lists a key file.
+
+### Run it on your computer
+
+```sh
+.venv/bin/algo-trading trade --strategy breakout --config config-btc.toml --env-file .env.btc --dry-run
+.venv/bin/algo-trading test-order --config config-btc.toml --env-file .env.btc --notional 20
+.venv/bin/algo-trading replay --config config-btc.toml --env-file .env.btc --start 2027-01-05
+```
+
+- **trade** checks once, then quits. Run it every day just after midnight UTC (7:10 PM
+  New York in winter). Days run midnight to midnight UTC and are built from Alpaca's
+  hourly bars, because Alpaca's own daily crypto bars have started at midnight US
+  Central time. `--dry-run` logs the day's levels and decision and sends nothing.
+- It buys at market with 98% of the cash, and sells everything at market. Each order's
+  ID holds the day, so a second run on the same day can't send it twice. An order still
+  waiting from an earlier run is left alone.
+- It refuses to start if the account holds anything else, or coins it did not buy, or
+  if crypto trading is off for the account.
+- **test-order** buys a few dollars of the pair and sells it straight away, to check the
+  order code before any signal fires. Paper accounts only, and only while the account
+  holds none of the pair.
+- **replay** runs the rules over the days since `--start` (the first paper day) and
+  lines each buy and sell they call for up with the paper account's fill that day. It
+  shows each fill's cost against that day's open, the price the backtest uses, and
+  lists any day that doesn't match. `--out folder` saves both tables.
+
+### Run it on AWS
+
+Each bot gets its own AWS stack, so it can't change the SPY bot. Its schedule runs every
+day at 00:10 UTC. With the schedule on, you get an email if a day passes with no
+finished run, as well as for failed runs.
+
+```sh
+cp infra/deploy-btc.env.example infra/deploy-btc.env   # then add your email
+infra/deploy.sh deploy btc    # create the btc bot, paused, in dry-run mode
+infra/deploy.sh keys btc      # copy the keys from .env.btc to AWS
+infra/deploy.sh run btc       # test one run now
+infra/deploy.sh logs btc      # watch it
+```
+
+Then set `SCHEDULE=ENABLED` in `infra/deploy-btc.env` and deploy again. Switch `MODE`
+to `paper` after the dry-run week. Do the same with `eth`. Each bot costs well under
+$1 a month, mostly for its key store.
+
 ## Docker
 
 ```sh
@@ -211,7 +355,8 @@ The image includes `config.toml`. Rebuild it after changing settings.
 
 ## AWS
 
-AWS starts the bot at 9:00 AM New York time on weekdays. It emails you if a run fails.
+AWS starts the SPY bot at 9:00 AM New York time on weekdays. It emails you if a run fails.
+The crypto bots have their own stacks; see Crypto breakout bots above.
 A new deployment starts **paused** and **sends no orders**.
 
 ### First time
@@ -238,7 +383,7 @@ Edit `infra/deploy.env`, commit any code changes, then run `infra/deploy.sh depl
 |---|---|
 | `MODE` | `dry-run` (no orders), `paper` (practice money), `live` (real money) |
 | `SCHEDULE` | `DISABLED` (paused), `ENABLED` (every weekday) |
-| `STRATEGY` | `rsi`, `vwap` |
+| `STRATEGY` | `rsi`, `vwap` (`breakout` in the crypto bots' files) |
 
 - **Pausing does not sell anything.** It also does not stop a run that has started.
   Any shares you own stay, along with their stop-loss.
@@ -255,6 +400,9 @@ aws cloudformation delete-stack --stack-name algo-trading-bot
 aws cloudformation wait stack-delete-complete --stack-name algo-trading-bot
 aws cloudformation delete-stack --stack-name algo-trading-images
 ```
+
+A crypto bot's stack is named after it, like `algo-trading-btc`. Delete the images
+stack only once every bot is gone.
 
 Add `--region` if your `AWS_REGION` is not your default.
 
@@ -280,12 +428,15 @@ not restarted, so act on alert emails. Alpaca holds each stop-loss between runs.
 | `backtest.py` | Replays the rsi rules on old prices |
 | `trader.py` | Sends and checks Alpaca orders for rsi |
 | `trend.py` | trend rules and backtest |
-| `breakout.py` | breakout rules and backtest |
+| `hourly_breakout.py` | hourly-breakout rules and backtest |
 | `vwap.py` | vwap trading rules, shared by its backtest and live bot |
 | `vwap_backtest.py` | Replays the vwap rules on old minute prices |
 | `vwap_trader.py` | Trades vwap live, minute by minute |
-| `data.py` | Loads daily, hourly and minute prices |
+| `data.py` | Loads daily and minute prices |
 | `config.py` | Reads `config.toml` and the Alpaca keys |
+| `breakout.py` | breakout rules and backtest |
+| `breakout_trader.py` | Trades breakout live for one crypto pair, once a day |
+| `replay.py` | Lines the breakout rules up with the paper account's fills |
 | `cli.py` | Runs the commands |
 
 The AWS files are in `infra`.

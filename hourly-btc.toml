@@ -1,0 +1,20 @@
+# Settings for backtesting the hourly-breakout strategy on BTC/USD.
+# This is not the paper-trading bot. That bot uses config-btc.toml.
+
+[strategy]
+symbol = "BTC/USD"
+
+[backtest]
+start = "2021-03-01"      # Alpaca's crypto prices start in January 2021
+hour_csv = "data/btc-hourly.csv"  # from scripts/download_btc_hourly.py; "" = download
+slippage_bps = 25.0       # cost per buy or sell; 25 = 0.25%, Alpaca's highest crypto fee
+
+[hourly_breakout]
+# Every rule uses hourly closing prices, day and night.
+entry_hours = 72          # buy above the highest close of this many hours
+exit_hours = 72           # sell below the lowest close of this many hours
+trend_hours = 1000        # only buy above this average
+vol_hours = 24            # hours used to measure volatility
+stop_vols = 5.0           # stop distance, in typical hourly moves (standard deviations)
+risk_pct = 0.01           # aim to lose about 1% of the account if the stop is hit
+max_position_pct = 0.95   # most of the account to put in one trade
